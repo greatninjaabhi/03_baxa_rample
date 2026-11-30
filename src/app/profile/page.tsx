@@ -1,4 +1,13 @@
-import { addPromotionAction, endPromotionAction, saveProfileAction } from "../actions";
+import { addPromotionAction, endPromotionAction, saveCaptionPrefsAction, saveProfileAction, saveTextStyleAction, saveVoiceAction } from "../actions";
+import { TextStyleForm } from "@/components/TextStyleForm";
+import { normalizeCaptionStyle } from "@/lib/core/caption-style";
+import { normalizeCaptionPrefs } from "@/lib/core/caption-prefs";
+import { deriveCta } from "@/lib/core/brief";
+import { daysText, shortAddress } from "@/lib/core/details";
+import { photoEligibility } from "@/lib/core/automation-rules";
+import { getAssets } from "@/lib/server/repo";
+import { normalizeVoice, VETTED_VOICES, VOICE_STYLES } from "@/lib/server/voice/settings";
+import { elevenLabsConfigured } from "@/lib/server/voice/elevenlabs";
 import { Flash } from "@/components/Flash";
 import { Submit } from "@/components/Submit";
 import { isPromotionValid } from "@/lib/core/facts";
@@ -10,8 +19,20 @@ import { thumbUrl } from "@/lib/server/views";
 
 export default async function Profile({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { businessId } = await requireUser();
-  const [b, promos] = await Promise.all([getBusiness(businessId), getPromotions(businessId)]);
+  const [b, promos, assets] = await Promise.all([getBusiness(businessId), getPromotions(businessId), getAssets(businessId)]);
   const today = todayIso();
+  const style = normalizeCaptionStyle(b.caption_style);
+  const prefs = normalizeCaptionPrefs(b.caption_prefs);
+  const voice = normalizeVoice(b.voice);
+  const activePromo = promos.find((p) => isPromotionValid(p, today));
+  const photo = assets.find((a) => photoEligibility(a).eligible && ["workstation", "finished_work", "products", "interior_wide"].includes(a.area ?? "")) ?? assets.find((a) => photoEligibility(a).eligible);
+  const samples = {
+    offer: activePromo ? activePromo.offer_text : b.services[0]?.price ? `${b.services[0].name} · $${b.services[0].price}` : null,
+    cta: deriveCta(b),
+    address: b.address ? shortAddress(b.address) : "",
+    hours: b.hours || daysText(activePromo?.valid_days ?? []),
+    line: "Fresh cuts, sharp lines, and a chair waiting for you this week.",
+  };
   return (
     <>
       <h1>Business profile</h1>
@@ -25,6 +46,13 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
           <div><label htmlFor="tone">Tone</label><input id="tone" name="tone" type="text" defaultValue={b.tone} placeholder="friendly, upbeat, calm…" /></div>
           <div><label htmlFor="address">Address</label><input id="address" name="address" type="text" defaultValue={b.address} /></div>
           <div><label htmlFor="booking_link">Booking link</label><input id="booking_link" name="booking_link" type="url" defaultValue={b.booking_link} placeholder="https://" /></div>
+          <div><label htmlFor="phone">Phone (optional)</label><input id="phone" name="phone" type="tel" defaultValue={b.phone} placeholder="(512) 555-0134" /></div>
+          <div><label htmlFor="hours">Hours (optional)</label><input id="hours" name="hours" type="text" defaultValue={b.hours} placeholder="Tue to Sat, 9am to 7pm" /></div>
+        </div>
+        <div>
+          <label htmlFor="cta_text">Call to action (optional)</label>
+          <input id="cta_text" name="cta_text" type="text" maxLength={90} defaultValue={b.cta_text} placeholder={`Leave blank to use: ${deriveCta({ ...b, cta_text: "" })}`} />
+          <p className="small muted">Without one, Rample uses your booking link, then your phone, then your address. It never adds words like &quot;today&quot;, since a video can post days after it is made. Prices or times you write here must come from your profile or a promotion.</p>
         </div>
         <div>
           <label htmlFor="services">Services and prices (one per line: Service | price)</label>
@@ -46,6 +74,65 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
           </div>
         </div>
         <Submit className="primary">Save profile</Submit>
+      </form>
+
+      <h2>Video text, caption and voice</h2>
+      <TextStyleForm action={saveTextStyleAction} initial={style} brandColor={b.brand_colors[0] ?? null} photoUrl={photo ? thumbUrl(photo.crop_path) : null} samples={samples} />
+
+      <form action={saveCaptionPrefsAction} className="card stack" id="caption">
+        <h3>Post caption</h3>
+        <p className="small muted">The text and hashtags under the video on Instagram. These apply to every new caption, including automatic posts.</p>
+        <div className="two">
+          <label>Length
+            <select name="length" defaultValue={prefs.length}>
+              <option value="short">Short (about 125 characters)</option>
+              <option value="medium">Medium (about 300)</option>
+              <option value="long">Long (about 600)</option>
+            </select>
+          </label>
+          <label>Emoji
+            <select name="emoji" defaultValue={prefs.emoji}>
+              <option value="none">None</option>
+              <option value="few">A few</option>
+              <option value="many">Many</option>
+            </select>
+          </label>
+          <label>Tone (blank: your profile tone)<input name="tone" type="text" defaultValue={prefs.tone} placeholder={b.tone || "friendly"} /></label>
+          <label>Signature line (added to every caption)<input name="signature" type="text" defaultValue={prefs.signature} placeholder="Walk-ins welcome" maxLength={120} /></label>
+          <label>Always include these hashtags (up to 5)<input name="always_hashtags" type="text" defaultValue={prefs.always_hashtags.join(" ")} placeholder="#austinbarber #freshfades" /></label>
+          <label>Never use these words or phrases (comma separated)<input name="banned" type="text" defaultValue={prefs.banned.join(", ")} placeholder="cheap, best in town" /></label>
+        </div>
+        <Submit>Save caption preferences</Submit>
+      </form>
+
+      <form action={saveVoiceAction} className="card stack" id="voice">
+        <h3>Voice</h3>
+        {!elevenLabsConfigured() && <p className="small alert warn">ElevenLabs is not connected yet (ELEVENLABS_API_KEY), so videos use the basic built-in voice where the server has one. Samples play once it is connected.</p>}
+        <p className="small muted">The voiceover in every video. A change applies from the next video.</p>
+        <div className="stack">
+          {VETTED_VOICES.map((v) => (
+            <label key={v.id} className="row" style={{ fontWeight: 400 }}>
+              <input type="radio" name="voice_id" value={v.id} defaultChecked={voice.voice_id === v.id} />
+              <strong>{v.name}</strong> <span className="muted small">{v.description}</span>
+              {elevenLabsConfigured() && <audio controls preload="none" src={`/api/voice-sample?voice=${v.id}`} style={{ height: 28 }} />}
+            </label>
+          ))}
+        </div>
+        <div className="two">
+          <label>Style
+            <select name="style" defaultValue={voice.style}>
+              {Object.keys(VOICE_STYLES).map((k) => <option key={k} value={k}>{k}</option>)}
+            </select>
+          </label>
+          <label>Speed
+            <select name="speed" defaultValue={String(voice.speed)}>
+              <option value="0.9">Slower</option>
+              <option value="1">Normal</option>
+              <option value="1.1">Faster</option>
+            </select>
+          </label>
+        </div>
+        <Submit>Use this voice</Submit>
       </form>
 
       <h2 id="promotions">Active promotions</h2>

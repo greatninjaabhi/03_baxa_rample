@@ -23,6 +23,15 @@ import * as sb from "@/lib/server/pipeline/storyboard";
 import * as auto from "@/lib/server/pipeline/automation";
 import { putFile, signedUrl } from "@/lib/server/storage";
 import { WEEKDAYS } from "@/lib/core/vocab";
+import { describeUnsupported, validateFacts } from "@/lib/core/facts";
+import { normalizeCaptionStyle, PRESETS, type CaptionStyle } from "@/lib/core/caption-style";
+import { normalizeCaptionPrefs } from "@/lib/core/caption-prefs";
+import { ASAP, SLOT_WEEKDAYS, type PostSlot } from "@/lib/core/schedule";
+import { factSourcesFor, getBusiness } from "@/lib/server/repo";
+import { normalizeVoice, VETTED_VOICES } from "@/lib/server/voice/settings";
+import { isValidEmail } from "@/lib/server/email";
+import { confirmNoVoice, restyleVideo, retryVoiceover } from "@/lib/server/pipeline/assemble";
+import * as cal from "@/lib/server/pipeline/calendar";
 
 const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const b = (f: FormData, k: string) => f.get(k) === "on" || f.get(k) === "true";
@@ -75,10 +84,21 @@ export async function saveProfileAction(f: FormData) {
     const colors = s(f, "brand_colors").split(/[\s,]+/).filter((c) => /^#?[0-9a-f]{3,8}$/i.test(c)).slice(0, 5);
     const link = s(f, "booking_link");
     if (link && !/^https?:\/\//i.test(link)) throw new UserError("The booking link must start with http:// or https://");
+    const phone = s(f, "phone").slice(0, 40);
+    if (phone && !/^[0-9+().\-\s]{7,}$/.test(phone)) throw new UserError("Enter the phone number with digits only (spaces, dashes and brackets are fine).");
     await q(
-      `UPDATE business_profiles SET name=$2, business_type=$3, audience=$4, extra_facts=$5, services=$6, brand_colors=$7, tone=$8, address=$9, booking_link=$10, updated_at=now() WHERE id=$1`,
-      [businessId, s(f, "name").slice(0, 120), s(f, "business_type").slice(0, 80), s(f, "audience").slice(0, 300), s(f, "extra_facts").slice(0, 2000), json(services), json(colors), s(f, "tone").slice(0, 120), s(f, "address").slice(0, 300), link.slice(0, 300)],
+      `UPDATE business_profiles SET name=$2, business_type=$3, audience=$4, extra_facts=$5, services=$6, brand_colors=$7, tone=$8, address=$9, booking_link=$10,
+         hours=$11, phone=$12, updated_at=now() WHERE id=$1`,
+      [businessId, s(f, "name").slice(0, 120), s(f, "business_type").slice(0, 80), s(f, "audience").slice(0, 300), s(f, "extra_facts").slice(0, 2000), json(services), json(colors), s(f, "tone").slice(0, 120), s(f, "address").slice(0, 300), link.slice(0, 300), s(f, "hours").slice(0, 200), phone],
     );
+    // AM4-14: an owner call to action is checked by the fact validator like any other owner text.
+    const cta = s(f, "cta_text").slice(0, 90);
+    if (cta) {
+      await q("UPDATE business_profiles SET cta_text = '' WHERE id = $1", [businessId]);
+      const r = validateFacts([{ field: "call to action", text: cta }], await factSourcesFor(businessId));
+      if (!r.ok) throw new UserError(`${describeUnsupported(r.unsupported)}. Add it to your profile or an active promotion first.`);
+    }
+    await q("UPDATE business_profiles SET cta_text = $2 WHERE id = $1", [businessId, cta]);
     const logo = f.get("logo");
     if (logo instanceof File && logo.size > 0) {
       if (!/^image\/(png|jpeg|webp)$/.test(logo.type)) throw new UserError("Upload the logo as PNG, JPEG, or WebP.");
@@ -289,8 +309,14 @@ export async function postManualAction(f: FormData) {
   const back = s(f, "back") || "/dashboard";
   await act(back, async () => {
     const { fv, p } = await videoForOwner(s(f, "final_video_id"), businessId);
-    if (p.origin === "auto") throw new UserError("Scheduled videos are approved with a thumbs up.");
+    // A video held because Automatic Mode was turned off keeps the manual path (AM4-1).
+    if (p.origin === "auto" && fv.publish_state !== "held") throw new UserError("Scheduled videos are approved with a thumbs up.");
     if (fv.publish_state === "posted") throw new UserError("Already posted.");
+    if (fv.voice_status === "failed" && !fv.voice_confirmed_by) {
+      // AM4-6: posting without a voice needs the owner's confirmation.
+      if (!b(f, "confirm_no_voice")) throw new UserError("This video has no voiceover. Retry the voiceover, or tick the box to post it without one.");
+      await confirmNoVoice(fv.id, user.id);
+    }
     const r = await approveForPosting(fv.id, "manual", { passed: true, detail: "owner posted from the dashboard", by: user.id });
     if (!r.queued) throw new UserError(`Not posted: ${r.checks.filter((c) => !c.passed).map((c) => c.detail).join("; ")}`);
     return withParam(back, "ok", "Queued to post on Instagram.");
@@ -313,9 +339,189 @@ export async function saveAutomationAction(f: FormData) {
   const { user, businessId } = await requireUser();
   await act("/marketing", async () => {
     const setting = s(f, "setting") as "off" | "review_first" | "auto_post";
-    await auto.updateAutomationSettings(businessId, user.id, { setting, weeklyCap: Number(s(f, "weekly_cap") || 1), consentConfirmed: b(f, "consent") });
+    const cap = Number(s(f, "weekly_cap") || 1);
+    // AM4-7: one posting slot per video per week, in the owner's time zone; or "as soon as ready".
+    let slots: PostSlot[] | "asap" | undefined;
+    if (b(f, "asap")) slots = ASAP;
+    else if (f.has("slot_day_0")) {
+      slots = [];
+      for (let i = 0; i < cap; i++) {
+        const weekday = s(f, `slot_day_${i}`) as PostSlot["weekday"];
+        const time = s(f, `slot_time_${i}`) || "11:00";
+        if (SLOT_WEEKDAYS.includes(weekday) && /^\d{2}:\d{2}$/.test(time)) slots.push({ weekday, time });
+      }
+      if (slots.length !== cap) slots = [];
+    }
+    await auto.updateAutomationSettings(businessId, user.id, {
+      setting,
+      weeklyCap: cap,
+      consentConfirmed: b(f, "consent"),
+      timezone: s(f, "timezone") || undefined,
+      slots,
+      planApprovalRequired: b(f, "plan_approval"),
+    });
     return withParam("/marketing", "ok", "Automatic Mode settings saved. Changes apply from the next run.");
   });
+}
+
+/** AM4-5: an explicit owner action, available in production, subject to every eligibility rule. */
+export async function makeVideoNowAction() {
+  const { user, businessId } = await requireUser();
+  await act("/marketing", async () => {
+    const run = await auto.makeVideoNow(businessId, user.id);
+    if (run.outcome === "skipped") return withParam("/marketing", "error", `No video was started: ${run.skip_reason ?? "not eligible"}`);
+    if (run.outcome === "error") return withParam("/marketing", "error", "Something went wrong while preparing the video. Rample will try again at the next slot.");
+    return withParam("/marketing", "ok", "Your video is being made. It will be ready in a few minutes.");
+  });
+}
+
+/** AM4-10: the alert email address and the email groups. */
+export async function saveAlertsAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/marketing#alerts", async () => {
+    const email = s(f, "notify_email");
+    if (email && !isValidEmail(email)) throw new UserError("Enter a valid email address.");
+    if (email.toLowerCase() === user.email.toLowerCase()) throw new UserError("Use a real inbox; the sign-in address is a placeholder and cannot receive alerts.");
+    await q("UPDATE business_profiles SET notify_email = $2, notify_prefs = $3 WHERE id = $1", [businessId, email, json({ approvals: b(f, "pref_approvals"), problems: b(f, "pref_problems"), posted: b(f, "pref_posted") })]);
+    await audit(user.id, "alerts.updated", "business", businessId, { email: Boolean(email) });
+    return withParam("/marketing#alerts", "ok", email ? "Alerts saved." : "Alerts saved. Add an email address to get them.");
+  });
+}
+
+export async function approvePlanAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    await auto.approvePlan(id, businessId, user.id);
+    return withParam(`/projects/${id}`, "ok", "Plan approved. Rendering has started.");
+  });
+}
+
+// ------------------------------------------------------------- video text, caption and voice (AM4-11 to AM4-13)
+
+export async function saveTextStyleAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/profile#video-text", async () => {
+    const style: CaptionStyle = normalizeCaptionStyle({
+      text_mode: s(f, "text_mode"),
+      details: { offer: b(f, "detail_offer"), address: b(f, "detail_address"), hours: b(f, "detail_hours"), cta: b(f, "detail_cta") },
+      preset: PRESETS.includes(s(f, "preset") as never) ? s(f, "preset") : null,
+      position: s(f, "position"),
+      size: s(f, "size"),
+      color: s(f, "color"),
+    });
+    await q("UPDATE business_profiles SET caption_style = $2 WHERE id = $1", [businessId, json(style)]);
+    await audit(user.id, "caption_style.updated", "business", businessId, style);
+    return withParam("/profile#video-text", "ok", "Video text saved. It applies to new videos; use Restyle on a video to change one you already have.");
+  });
+}
+
+export async function saveCaptionPrefsAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/profile#caption", async () => {
+    const prefs = normalizeCaptionPrefs({
+      length: s(f, "length"),
+      emoji: s(f, "emoji"),
+      tone: s(f, "tone"),
+      signature: s(f, "signature"),
+      always_hashtags: s(f, "always_hashtags"),
+      banned: s(f, "banned"),
+    });
+    if (prefs.signature) {
+      // The signature is checked by the fact validator: a price or time in it must trace to a source.
+      const r = validateFacts([{ field: "signature line", text: prefs.signature }], await factSourcesFor(businessId));
+      if (!r.ok) throw new UserError(`${describeUnsupported(r.unsupported)}. Add it to your profile or an active promotion first.`);
+    }
+    await q("UPDATE business_profiles SET caption_prefs = $2 WHERE id = $1", [businessId, json(prefs)]);
+    await audit(user.id, "caption_prefs.updated", "business", businessId);
+    return withParam("/profile#caption", "ok", "Caption preferences saved.");
+  });
+}
+
+export async function saveVoiceAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/profile#voice", async () => {
+    const id = s(f, "voice_id");
+    if (!VETTED_VOICES.some((v) => v.id === id)) throw new UserError("Choose one of the listed voices.");
+    const before = normalizeVoice((await getBusiness(businessId)).voice);
+    const voice = normalizeVoice({ voice_id: id, style: s(f, "style"), speed: Number(s(f, "speed") || 1), stability: before.stability, similarity: before.similarity });
+    await q("UPDATE business_profiles SET voice = $2 WHERE id = $1", [businessId, json(voice)]);
+    await audit(user.id, "voice.updated", "business", businessId, voice);
+    // Q15: a voice change applies from the next run and is announced on the status panel.
+    return withParam("/profile#voice", "ok", "Voice saved. It applies from the next video.");
+  });
+}
+
+export async function restyleAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    await restyleVideo(id, businessId, user.id, {
+      text_mode: s(f, "text_mode") === "captions" ? "captions" : "details_only",
+      preset: PRESETS.includes(s(f, "preset") as never) ? (s(f, "preset") as CaptionStyle["preset"]) : null,
+    });
+    return withParam(`/projects/${id}`, "ok", "Re-assembled with the new text style. No clips were re-rendered.");
+  });
+}
+
+export async function retryVoiceAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    const fv = await retryVoiceover(id, businessId, user.id);
+    return fv.voice_status === "failed" ? withParam(`/projects/${id}`, "error", `The voiceover still failed: ${fv.voice_detail ?? "unknown error"}`) : withParam(`/projects/${id}`, "ok", "Voiceover added. Check the video again.");
+  });
+}
+
+export async function regenerateCaptionAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    await sb.regenerateCaption(id, businessId, user.id, s(f, "instruction"));
+    return withParam(`/projects/${id}`, "ok", "New caption written.");
+  });
+}
+
+// ------------------------------------------------------------- calendar (AM4-15)
+
+function calendarInput(f: FormData) {
+  const kind = s(f, "kind") as "event" | "holiday" | "closure" | "note";
+  return {
+    title: s(f, "title"),
+    kind,
+    start_date: s(f, "start_date"),
+    end_date: s(f, "end_date") || s(f, "start_date"),
+    repeat_yearly: b(f, "repeat_yearly"),
+    use_in_videos: b(f, "use_in_videos"),
+    lead_days: Number(s(f, "lead_days") || 7),
+    notes: s(f, "notes"),
+  };
+}
+
+export async function addCalendarItemAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/calendar", async () => {
+    await cal.addItem(businessId, user.id, calendarInput(f));
+    return withParam("/calendar", "ok", "Added to your calendar.");
+  });
+}
+
+export async function updateCalendarItemAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/calendar", async () => {
+    await cal.updateItem(businessId, user.id, s(f, "id"), calendarInput(f));
+    return withParam("/calendar", "ok", "Saved.");
+  });
+}
+
+export async function deleteCalendarItemAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/calendar", async () => cal.deleteItem(businessId, user.id, s(f, "id")));
+}
+
+export async function muteBuiltinAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/calendar", async () => cal.setMuted(businessId, user.id, s(f, "builtin_id"), s(f, "muted") === "true"));
 }
 
 /** Pre-production: run Automatic Mode right now, then move its jobs forward. */

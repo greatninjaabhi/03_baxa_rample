@@ -5,6 +5,7 @@ import { ROUTER_TAGS, SHOT_TYPES } from "@/lib/core/vocab";
 import { requireSignedIn } from "@/lib/server/auth";
 import { q, todayIso } from "@/lib/server/db";
 import { getPins, getRegistry, registryMeta } from "@/lib/server/repo";
+import { qaStats } from "@/lib/server/pipeline/qa";
 
 function durations(m: { allowed_durations: number[]; min_duration: number; max_duration: number }) {
   return m.allowed_durations.length ? `${m.allowed_durations.join(" / ")} s` : `${Number(m.min_duration)} to ${Number(m.max_duration)} s`;
@@ -13,7 +14,7 @@ function durations(m: { allowed_durations: number[]; min_duration: number; max_d
 export default async function Registry({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   await requireSignedIn();
   const sp = await searchParams;
-  const [models, pins, meta] = await Promise.all([getRegistry(), getPins(), registryMeta()]);
+  const [models, pins, meta, qa] = await Promise.all([getRegistry(), getPins(), registryMeta(), qaStats()]);
   const today = todayIso();
   const active = models.filter((m) => m.enabled && m.status !== "not_usable");
   const name = (id: string | null) => models.find((m) => m.model_id === id)?.display_name ?? id ?? "";
@@ -105,6 +106,18 @@ export default async function Registry({ searchParams }: { searchParams: Promise
           <select name="fallback_model_id"><option value="">(automatic fallback)</option>{active.map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
           <Submit>Save</Submit>
         </form>
+      </div>
+
+      <h2>Visual check by model and shot type</h2>
+      <div className="card small">
+        {qa.length === 0 ? <p className="muted">No visual checks yet. Every automatic video's clips are scored before assembly.</p> : (
+          <table>
+            <thead><tr><th>Model</th><th>Shot type</th><th>Clips checked</th><th>Average fidelity</th><th>Failed</th><th>Borderline</th></tr></thead>
+            <tbody>
+              {qa.map((r) => <tr key={`${r.model_id}-${r.shot_type}`}><td>{name(r.model_id)}</td><td>{r.shot_type?.replace(/_/g, " ")}</td><td>{r.checks}</td><td>{Number(r.avg_fidelity).toFixed(2)} / 5</td><td>{r.fails}</td><td>{r.borderline}</td></tr>)}
+            </tbody>
+          </table>
+        )}
       </div>
 
       <h2>Owner feedback by model and shot type</h2>

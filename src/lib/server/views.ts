@@ -22,7 +22,9 @@ export const STATUS_LABEL: Record<string, string> = {
   brief: "Brief",
   storyboard: "Storyboard",
   rendering: "Rendering",
+  qa: "Checking the clips",
   assembling: "Assembling",
+  held: "Held (Automatic Mode is off)",
   needs_review: "Needs your review",
   complete: "Complete",
   failed: "Stopped",
@@ -37,6 +39,6 @@ export const STATUS_LABEL: Record<string, string> = {
 export function badgeClass(status: string): string {
   if (["complete", "posted", "passed", "succeeded", "connected", "approved"].includes(status)) return "badge good";
   if (["failed", "rejected", "person_rejected", "expired", "needs_reconnect", "needs_review"].includes(status)) return "badge bad";
-  if (["awaiting_approval", "held", "in_review", "pending"].includes(status)) return "badge warn";
+  if (["awaiting_approval", "held", "in_review", "pending", "borderline", "builtin"].includes(status)) return "badge warn";
   return "badge accent";
 }

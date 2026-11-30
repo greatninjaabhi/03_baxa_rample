@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 const STUDIO = [
   { href: "/dashboard", label: "Content Studio", match: ["/dashboard", "/projects"] },
   { href: "/marketing", label: "Marketing" },
+  { href: "/calendar", label: "Calendar" },
   { href: "/onboarding", label: "Photo library" },
   { href: "/profile", label: "Business profile" },
 ];

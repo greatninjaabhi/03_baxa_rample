@@ -8,6 +8,8 @@ import { routerAccuracy } from "@/lib/server/pipeline/review";
 import { registryMeta } from "@/lib/server/repo";
 import { config } from "@/lib/server/config";
 import { fmtDate } from "@/lib/server/views";
+import { getEmailTransport } from "@/lib/server/email";
+import { elevenLabsConfigured } from "@/lib/server/voice/elevenlabs";
 
 export default async function Ops({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   await requireSignedIn();
@@ -36,6 +38,9 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
   );
   const m = Object.fromEntries(metrics.map((x) => [x.k, x.v === null ? null : Number(x.v)]));
   const audits = await q<{ actor: string; action: string; record_type: string; record_id: string; created_at: Date }>("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 25");
+  const deliveries = await q<{ id: string; kind: string; status: string; attempt: number; error: string | null; created_at: Date }>(
+    "SELECT d.id, n.kind, d.status, d.attempt, d.error, d.created_at FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id WHERE d.status <> 'sent' ORDER BY d.created_at DESC LIMIT 20",
+  );
   return (
     <>
       <h1>Ops</h1>
@@ -98,6 +103,21 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
             <tr key={r.id}><td className="small">{fmtDate(r.created_at)}</td><td>{r.name}</td><td>{r.setting}</td><td>{r.outcome ?? "in progress"}{r.skip_reason && <div className="small muted">{r.skip_reason}</div>}</td></tr>
           ))}</tbody>
         </table>
+      </div>
+
+      <h2>Email alerts</h2>
+      <div className="card small stack">
+        <div>Provider: {getEmailTransport() ? <span className="badge good">Resend connected</span> : <span className="badge warn">not configured (RESEND_API_KEY)</span>} · Voice: {elevenLabsConfigured() ? <span className="badge good">ElevenLabs connected</span> : <span className="badge warn">built-in voice only (ELEVENLABS_API_KEY)</span>}</div>
+        {deliveries.length === 0 ? <p className="muted">No failed or skipped emails.</p> : (
+          <table>
+            <thead><tr><th>When</th><th>Alert</th><th>Status</th><th>Attempt</th><th>Detail</th></tr></thead>
+            <tbody>
+              {deliveries.map((d) => (
+                <tr key={d.id}><td>{fmtDate(d.created_at)}</td><td>{d.kind.replace(/_/g, " ")}</td><td><span className={d.status === "failed" ? "badge bad" : "badge"}>{d.status}</span></td><td>{d.attempt}</td><td>{d.error}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       <h2>Audit log</h2>

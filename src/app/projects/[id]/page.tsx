@@ -11,7 +11,12 @@ import {
   postManualAction,
   reviseChatAction,
   reviseInlineAction,
+  approvePlanAction,
+  regenerateCaptionAction,
+  restyleAction,
+  retryVoiceAction,
 } from "../../actions";
+import { normalizeCaptionStyle, PRESETS } from "@/lib/core/caption-style";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Flash } from "@/components/Flash";
 import { Submit } from "@/components/Submit";
@@ -59,7 +64,14 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const checks = fv ? await q<{ check_name: string; passed: boolean; detail: string; created_at: Date }>("SELECT * FROM check_results WHERE final_video_id = $1 ORDER BY created_at DESC LIMIT 16", [fv.id]) : [];
   const editable = shown && latest && shown.id === latest.id && canEdit(latest).ok && p.origin !== "auto";
   const approvable = shown && latest && p.origin !== "auto" && canApprove(shown, latest.version).ok;
-  const working = ["rendering", "assembling"].includes(p.status);
+  const working = ["rendering", "assembling", "qa"].includes(p.status);
+  const run = p.run_id ? await maybe<{ status: string; created_at: Date }>("SELECT status, created_at FROM automation_runs WHERE id = $1", [p.run_id]) : null;
+  const awaitingPlan = run?.status === "awaiting_plan";
+  const why = p.idea_context?.why;
+  const usedStyle = fv?.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : null;
+  const qaChecks = shown ? await q<{ scene_id: string; fidelity: number; issues: string[]; verdict: string; notes: string }>("SELECT * FROM visual_checks WHERE storyboard_version_id = $1 ORDER BY created_at DESC", [shown.id]) : [];
+  const ready = fv && fv.file_path && ["passed", "person_approved"].includes(fv.technical_check_status);
+  const changeable = fv && fv.file_path && fv.publish_state !== "posted" && scenes.every((s) => s.clip_path);
   const brief = p.improved_brief;
   const eligible = assets.filter((a) => photoEligibility(a).eligible);
   const back = `/projects/${id}`;
@@ -82,6 +94,14 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         </form>
       </div>
       <Flash searchParams={sp} />
+      {why && <p className="small"><strong>Why this idea:</strong> {why}.</p>}
+      {awaitingPlan && (
+        <form action={approvePlanAction} className="alert warn row">
+          <input type="hidden" name="project_id" value={id} />
+          <span><strong>This automatic video is waiting for you.</strong> Check the storyboard below; approving it starts rendering. The plan expires 3 days after it was made.</span>
+          <Submit className="primary" confirm="Approve this plan and start rendering?">Approve the plan</Submit>
+        </form>
+      )}
       {p.failure_reason && <div className="alert error">{p.failure_reason}</div>}
       {p.status === "needs_review" && (
         <div className="alert error" role="alert">
@@ -244,6 +264,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       )}
 
       {/* Render progress */}
+      {p.status === "qa" && <div className="alert ok">Every clip is rendered. Rample is checking them for visible problems before assembling the video.</div>}
       {jobs.length > 0 && working && (
         <div className="card">
           <h3>Rendering</h3>
@@ -285,8 +306,13 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               </div>
               <div className="row" style={{ marginTop: 8 }}>
                 <form action={exportAction}><input type="hidden" name="final_video_id" value={fv.id} /><Submit>Download</Submit></form>
-                {p.origin !== "auto" && fv.publish_state !== "posted" && ["passed", "person_approved"].includes(fv.technical_check_status) && (
-                  <form action={postManualAction}><input type="hidden" name="final_video_id" value={fv.id} /><input type="hidden" name="back" value={back} /><Submit confirm="Post this video to your Instagram account with the AI-generated label?">Post to Instagram</Submit></form>
+                {(p.origin !== "auto" || fv.publish_state === "held") && fv.publish_state !== "posted" && (["passed", "person_approved"].includes(fv.technical_check_status) || fv.voice_status === "failed") && (
+                  <form action={postManualAction} className="row">
+                    <input type="hidden" name="final_video_id" value={fv.id} />
+                    <input type="hidden" name="back" value={back} />
+                    {fv.voice_status === "failed" && !fv.voice_confirmed_by && <label className="row small" style={{ fontWeight: 400 }}><input type="checkbox" name="confirm_no_voice" /> Post it without a voiceover</label>}
+                    <Submit confirm={fv.voice_status === "failed" ? "This video has no voiceover. Post it to Instagram anyway, with the AI-generated label?" : "Post this video to your Instagram account with the AI-generated label?"}>Post to Instagram</Submit>
+                  </form>
                 )}
               </div>
               {publishJob && (
@@ -295,7 +321,20 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   {publishJob.error && publishJob.status !== "published" && <span className="muted"> · {publishJob.error}</span>}
                 </p>
               )}
-              {fv.held_reason && <div className="alert warn">Held: {fv.held_reason}</div>}
+              {fv.held_reason && <div className="alert warn">{fv.publish_state === "held" || fv.publish_state === "awaiting_approval" ? "Held: " : ""}{fv.held_reason}</div>}
+              {fv.voice_status === "failed" && (
+                <form action={retryVoiceAction} className="alert error stack">
+                  <input type="hidden" name="project_id" value={id} />
+                  <span><strong>The voiceover could not be generated.</strong> {fv.voice_detail}</span>
+                  {changeable && <div><Submit>Retry voiceover</Submit></div>}
+                </form>
+              )}
+              {fv.voice_status === "builtin" && <p className="small alert warn">This video uses the basic built-in voice. {changeable && <span>Connect ElevenLabs, then <form action={retryVoiceAction} className="inline"><input type="hidden" name="project_id" value={id} /><button type="submit" className="ghost">retry the voiceover</button></form>.</span>}</p>}
+              {fv.qa_verdict && fv.qa_verdict !== "skipped" && (
+                <p className="small">Visual check: <span className={badgeClass(fv.qa_verdict === "pass" ? "passed" : fv.qa_verdict === "borderline" ? "borderline" : "failed")}>{fv.qa_verdict}</span> <span className="muted">{fv.qa_detail}</span>
+                  {p.origin !== "auto" && fv.qa_verdict !== "pass" && <span className="muted"> (a warning only: watch the video before posting)</span>}
+                </p>
+              )}
               {fv.publish_state === "awaiting_approval" && fv.expires_at && <p className="small muted">Expires {fmtDate(fv.expires_at)} if not approved.</p>}
             </div>
             <div className="stack">
@@ -337,6 +376,38 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                     <Submit className="primary">Submit</Submit>
                   </form>
                 )
+              )}
+              {changeable && (
+                <form action={restyleAction} className="card stack small">
+                  <input type="hidden" name="project_id" value={id} />
+                  <strong>Restyle the text</strong>
+                  <span className="muted">Re-assembles from the clips you already have: no new renders and no extra voice cost.</span>
+                  <div className="row">
+                    <select name="text_mode" defaultValue={usedStyle?.text_mode ?? "details_only"} aria-label="Text mode">
+                      <option value="details_only">Business details only</option>
+                      <option value="captions">Subtitles</option>
+                    </select>
+                    <select name="preset" defaultValue={usedStyle?.preset ?? ""} aria-label="Style">
+                      <option value="">Default style</option>
+                      {PRESETS.map((x) => <option key={x} value={x}>{x.replace(/_/g, " ")}</option>)}
+                    </select>
+                    <Submit>Re-assemble</Submit>
+                  </div>
+                </form>
+              )}
+              {fv.publish_state !== "posted" && (
+                <form action={regenerateCaptionAction} className="card stack small">
+                  <input type="hidden" name="project_id" value={id} />
+                  <strong>Regenerate caption</strong>
+                  <input name="instruction" type="text" maxLength={200} placeholder="Optional: shorter, more playful, mention the weekend" />
+                  <Submit>Write a new caption</Submit>
+                </form>
+              )}
+              {qaChecks.length > 0 && (
+                <details className="card small">
+                  <summary>Visual check by scene</summary>
+                  <ul>{qaChecks.map((c, i) => <li key={i}>Scene {scenes.find((x) => x.id === c.scene_id)?.scene_order ?? "?"}: {c.verdict}, fidelity {c.fidelity}/5{c.issues.length ? ` (${c.issues.join(", ").replace(/_/g, " ")})` : ""}. {c.notes}</li>)}</ul>
+                </details>
               )}
               {checks.length > 0 && (
                 <details className="card small">
