@@ -1,0 +1,617 @@
+// Brief, storyboard, routing, revisions, approval (PRD Sections 3.2, 5, 6; FR-5 to FR-22, FR-33, FR-35).
+import { describeUnsupported, validateFacts, type FactSources } from "../../core/facts";
+import { canApprove, canEdit, type VersionState } from "../../core/pipeline-rules";
+import { rankModels, sceneCredits, usableModels, validatePick, type RegistryModel } from "../../core/router-rules";
+import { BriefSchema, type Brief, type Caption, type RouterPick, type SceneDraft, type StoryboardDraft } from "../../core/schemas";
+import { normalizeScenes, runtimeOf, validateStoryboard } from "../../core/storyboard-rules";
+import { sceneRouterTags } from "../../core/vocab";
+import { getAi, type AssetSummary, type RouterSceneInput } from "../ai";
+import { inProjectScope } from "../usage";
+import { audit } from "../audit";
+import { json, maybe, newId, one, q, tx, UserError } from "../db";
+import { assetEligibility, factSourcesFor, getAssets, getLibraryStatus, getPins, getRegistry, registryMeta, type Asset } from "../repo";
+import { businessContext, eligibleAssetSummaries } from "./context";
+
+export interface Project {
+  id: string;
+  business_id: string;
+  title: string;
+  original_prompt: string;
+  improved_brief: Brief | null;
+  brief_warnings: string[];
+  clarifying_question: string | null;
+  clarifying_answer: string | null;
+  origin: "manual" | "suggested" | "auto";
+  run_id: string | null;
+  concept_id: string | null;
+  current_version: number;
+  status: string;
+  failure_reason: string | null;
+  deleted_at: Date | null;
+  created_at: Date;
+}
+
+export interface Version {
+  id: string;
+  project_id: string;
+  version: number;
+  parent_version: number | null;
+  source: string;
+  change_note: string;
+  state: VersionState;
+  approval_type: "person" | "policy" | null;
+  approved_by: string | null;
+  approved_at: Date | null;
+  policy_approval_id: string | null;
+  music_mood: string;
+  rationale: string;
+  runtime_s: number;
+  estimated_credits: number;
+  validation_warnings: string[];
+  registry_version: number | null;
+  caption: string;
+  hashtags: string[];
+  failure_reason: string | null;
+  created_at: Date;
+}
+
+export interface SceneRow {
+  id: string;
+  storyboard_version_id: string;
+  scene_order: number;
+  role: SceneDraft["role"];
+  duration_s: number;
+  background_asset_id: string;
+  treatment: SceneDraft["treatment"];
+  shot_type: SceneDraft["shot_type"];
+  motion_prompt: string;
+  model_prompt: string | null;
+  subject_description: string | null;
+  model_id: string | null;
+  fallback_model_ids: string[];
+  render_key: string | null;
+  route_flag: string | null;
+  render_status: string;
+  clip_path: string | null;
+  reused_from_scene_id: string | null;
+  voiceover: string;
+  voiceover_path: string | null;
+  on_screen_text: string;
+  est_credits: number;
+}
+
+export async function getProject(projectId: string, businessId?: string): Promise<Project> {
+  const p = await maybe<Project>("SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL", [projectId]);
+  if (!p || (businessId && p.business_id !== businessId)) throw new UserError("Project not found.");
+  return p;
+}
+
+export async function getVersion(projectId: string, version: number): Promise<Version> {
+  return one<Version>("SELECT * FROM storyboard_versions WHERE project_id = $1 AND version = $2", [projectId, version]);
+}
+
+export async function latestVersion(projectId: string): Promise<Version | null> {
+  return maybe<Version>("SELECT * FROM storyboard_versions WHERE project_id = $1 ORDER BY version DESC LIMIT 1", [projectId]);
+}
+
+export async function getScenes(versionId: string): Promise<SceneRow[]> {
+  return q<SceneRow>("SELECT * FROM scenes WHERE storyboard_version_id = $1 ORDER BY scene_order", [versionId]);
+}
+
+const toDraft = (s: SceneRow): SceneDraft => ({
+  role: s.role,
+  duration_s: Number(s.duration_s),
+  background_asset_id: s.background_asset_id,
+  treatment: s.treatment,
+  shot_type: s.shot_type,
+  motion_prompt: s.motion_prompt,
+  subject_description: s.subject_description,
+  voiceover: s.voiceover,
+  on_screen_text: s.on_screen_text,
+});
+
+// ---------------------------------------------------------------- brief
+
+async function factSourcesForProject(p: Pick<Project, "business_id" | "origin" | "original_prompt" | "clarifying_answer">): Promise<FactSources> {
+  // Manual and suggested projects may also use the owner's own words; automatic runs may not.
+  return p.origin === "auto"
+    ? factSourcesFor(p.business_id)
+    : factSourcesFor(p.business_id, { ownerPrompt: p.original_prompt, clarifyingAnswer: p.clarifying_answer });
+}
+
+function briefFields(b: Brief) {
+  return [
+    { field: "brief.goal", text: b.goal },
+    { field: "brief.offer", text: b.offer },
+    { field: "brief.hook_idea", text: b.hook_idea },
+    { field: "brief.call_to_action", text: b.call_to_action },
+    ...b.must_include_facts.map((t, i) => ({ field: `brief.must_include_facts[${i}]`, text: t })),
+  ];
+}
+
+/** Flags (does not block) any brief fact without a source (Section 6.1). */
+async function briefWarnings(p: Project, brief: Brief): Promise<string[]> {
+  const r = validateFacts(briefFields(brief), await factSourcesForProject(p));
+  return r.ok ? [] : r.unsupported.map((u) => `${u.field}: "${u.raw}" has no source. Remove it or add it to your profile or an active promotion.`);
+}
+
+export async function createManualProject(input: { businessId: string; actor: string; prompt: string; origin?: "manual" | "suggested"; conceptId?: string | null; prefilledBrief?: Brief | null }): Promise<Project> {
+  const prompt = input.prompt.trim();
+  if (!prompt && !input.prefilledBrief) throw new UserError("Describe the video in one line.");
+  if (prompt.length > 500) throw new UserError("Keep the idea under 500 characters.");
+  const lib = await getLibraryStatus(input.businessId);
+  if (!lib.meetsMinimum) throw new UserError("Add more photos first: you need at least 6 tagged photos covering 4 different areas.");
+  const id = newId("proj_");
+  const title = (prompt || input.prefilledBrief?.goal || "New video").slice(0, 80);
+  await q("INSERT INTO projects (id, business_id, title, original_prompt, origin, concept_id, status) VALUES ($1,$2,$3,$4,$5,$6,'brief')", [
+    id,
+    input.businessId,
+    title,
+    prompt,
+    input.origin ?? "manual",
+    input.conceptId ?? null,
+  ]);
+  await audit(input.actor, "project.created", "project", id, { origin: input.origin ?? "manual" });
+  if (input.prefilledBrief) {
+    await saveBrief(id, input.prefilledBrief, null);
+  } else {
+    await improveBrief(id);
+  }
+  return getProject(id);
+}
+
+async function saveBrief(projectId: string, brief: Brief, question: string | null) {
+  const p = await getProject(projectId);
+  const warnings = await briefWarnings(p, brief);
+  await q("UPDATE projects SET improved_brief = $2, clarifying_question = $3, brief_warnings = $4, updated_at = now() WHERE id = $1", [projectId, json(brief), question, json(warnings)]);
+}
+
+export async function improveBrief(projectId: string): Promise<void> {
+  return inProjectScope(projectId, () => improveBriefImpl(projectId));
+}
+
+async function improveBriefImpl(projectId: string): Promise<void> {
+  const p = await getProject(projectId);
+  const out = await getAi().improveBrief({
+    prompt: p.original_prompt,
+    business: await businessContext(p.business_id),
+    assets: await eligibleAssetSummaries(p.business_id),
+    clarifyingAnswer: p.clarifying_answer,
+  });
+  const brief = BriefSchema.parse(out.brief);
+  // At most one clarifying question (Section 6.1).
+  await saveBrief(projectId, brief, p.clarifying_answer ? null : out.clarifying_question);
+}
+
+export async function answerClarifying(projectId: string, businessId: string, actor: string, answer: string): Promise<void> {
+  const p = await getProject(projectId, businessId);
+  if (!p.clarifying_question) throw new UserError("There is no open question.");
+  await q("UPDATE projects SET clarifying_answer = $2 WHERE id = $1", [projectId, answer.trim().slice(0, 500) || "(no answer)"]);
+  await audit(actor, "brief.clarified", "project", projectId);
+  await improveBrief(projectId);
+}
+
+export async function editBrief(projectId: string, businessId: string, actor: string, brief: Brief): Promise<void> {
+  const p = await getProject(projectId, businessId);
+  if (p.current_version > 0) throw new UserError("The storyboard already exists; revise it instead.");
+  const parsed = BriefSchema.parse(brief);
+  await saveBrief(projectId, parsed, null);
+  await audit(actor, "brief.edited", "project", projectId);
+}
+
+// ---------------------------------------------------------------- storyboard building
+
+interface BuildResult {
+  draft: StoryboardDraft;
+  warnings: string[];
+  caption: Caption;
+}
+
+async function checkDraft(p: Project, brief: Brief, draft: StoryboardDraft, sources: FactSources): Promise<{ errors: string[]; warnings: string[]; scenes: SceneDraft[] }> {
+  const scenes = normalizeScenes(draft.scenes);
+  const rules = validateStoryboard(scenes, { assets: await assetEligibility(p.business_id), brief });
+  const facts = validateFacts(
+    scenes.flatMap((s, i) => [
+      { field: `scene ${i + 1} voiceover`, text: s.voiceover },
+      { field: `scene ${i + 1} on-screen text`, text: s.on_screen_text },
+    ]),
+    sources,
+  );
+  const errors = [...rules.errors];
+  if (!facts.ok) errors.push(`Fact check: ${describeUnsupported(facts.unsupported)}`);
+  if (p.origin === "auto" && scenes[0]) {
+    // Variety: no primary photo repeated within 14 days in automatic runs (FR-31.13).
+    const reused = await maybe(
+      `SELECT 1 FROM projects pr JOIN storyboard_versions v ON v.project_id = pr.id JOIN scenes s ON s.storyboard_version_id = v.id
+       WHERE pr.business_id = $1 AND pr.origin = 'auto' AND pr.id <> $2 AND s.scene_order = 1 AND s.background_asset_id = $3
+         AND v.state <> 'draft' AND v.created_at >= now() - interval '14 days'`,
+      [p.business_id, p.id, scenes[0].background_asset_id],
+    );
+    if (reused) errors.push(`Scene 1 uses photo ${scenes[0].background_asset_id}, which was the primary photo of another automatic video in the last 14 days. Use a different photo for the hook.`);
+  }
+  return { errors, warnings: rules.warnings, scenes };
+}
+
+async function writeCaption(p: Project, brief: Brief, scenes: SceneDraft[], sources: FactSources): Promise<{ caption: Caption; warning?: string }> {
+  const ai = getAi();
+  const business = await businessContext(p.business_id);
+  let feedback: string[] | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const c = await ai.caption({ brief, business, scenes, feedback });
+    const tags = c.hashtags.map((h) => `#${h.replace(/^#+/, "").replace(/\s+/g, "")}`).filter((h) => h.length > 1).slice(0, 10);
+    const r = validateFacts([{ field: "caption", text: c.caption }, { field: "hashtags", text: tags.join(" ") }], sources);
+    if (r.ok) return { caption: { caption: c.caption.slice(0, 2200), hashtags: tags } };
+    feedback = [describeUnsupported(r.unsupported)];
+  }
+  if (p.origin === "auto") throw new ValidationFailure([`Caption failed the fact check twice: ${feedback?.join("; ")}`]);
+  return {
+    caption: { caption: `${business.name ? `${business.name}. ` : ""}${brief.call_to_action}`.trim(), hashtags: ["#smallbusiness", "#shoplocal"] },
+    warning: "The suggested caption stated a fact with no source, so a plain caption was used. Edit it before posting.",
+  };
+}
+
+export class ValidationFailure extends Error {
+  constructor(public errors: string[]) {
+    super(errors.join(" "));
+  }
+}
+
+/**
+ * Draft (or revise), validate in code, and regenerate once on failure
+ * (Sections 6.2 and 6.5). A second failure throws ValidationFailure.
+ */
+async function buildDraft(p: Project, brief: Brief, produce: (feedback?: string[]) => Promise<StoryboardDraft>): Promise<BuildResult> {
+  const sources = await factSourcesForProject(p);
+  let feedback: string[] | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const draft = await produce(feedback);
+    const check = await checkDraft(p, brief, draft, sources);
+    if (check.errors.length === 0) {
+      const cap = await writeCaption(p, brief, check.scenes, sources);
+      return { draft: { ...draft, scenes: check.scenes }, warnings: cap.warning ? [...check.warnings, cap.warning] : check.warnings, caption: cap.caption };
+    }
+    feedback = check.errors;
+  }
+  throw new ValidationFailure(feedback ?? ["Storyboard failed validation."]);
+}
+
+// ---------------------------------------------------------------- routing
+
+interface RoutedScene extends SceneDraft {
+  scene_order: number;
+  model_id: string | null;
+  fallback_model_ids: string[];
+  model_prompt: string | null;
+  route_flag: string | null;
+  est_credits: number;
+  reused_from_scene_id: string | null;
+  clip_path: string | null;
+  decision: { model_id: string | null; reason: string; fallback: string[]; confidence: "high" | "medium" | "low"; source: "claude" | "pin" | "reused" | "rules"; flagged: boolean; flag_reason: string | null; attempts: number } | null;
+}
+
+const sameRouteInputs = (a: SceneDraft, b: SceneDraft) =>
+  a.treatment === b.treatment && a.background_asset_id === b.background_asset_id && Number(a.duration_s) === Number(b.duration_s) && a.shot_type === b.shot_type && a.motion_prompt === b.motion_prompt;
+
+const UNSAFE_MODEL_PROMPT = /\b(show|render|display|write|add|spell)\b[^.]{0,30}\b(text|logo|price|words|letters|caption|title)\b|\$\s?\d/i;
+
+/**
+ * Routes each animated scene (Section 5): reuse unchanged scenes (FR-14), apply
+ * ops pins (FR-15), ask Claude for the rest, validate every pick against the
+ * registry (FR-13) and re-request once, then fall back to the rule ranker with
+ * the decision flagged to ops. Claude does not guess: a scene with no usable
+ * model is flagged and goes to a person; it is never turned into a still photo.
+ */
+async function routeScenes(brief: Brief, scenes: SceneDraft[], assets: Asset[], previous: SceneRow[] | null): Promise<RoutedScene[]> {
+  const registry = await getRegistry();
+  const usable = usableModels(registry);
+  const pins = await getPins();
+  const assetMap = new Map(assets.map((a) => [a.id, a]));
+  const out: RoutedScene[] = scenes.map((s, i) => ({ ...s, scene_order: i + 1, model_id: null, fallback_model_ids: [], model_prompt: null, route_flag: null, est_credits: 0, reused_from_scene_id: null, clip_path: null, decision: null }));
+  const tagsFor = (s: SceneDraft) => {
+    const a = assetMap.get(s.background_asset_id);
+    return sceneRouterTags({ shotType: s.shot_type, area: a?.area, angle: a?.angle, facesVisible: a?.faces_visible, motionTags: a?.motion_tags, subjectDescription: s.subject_description, motionPrompt: s.motion_prompt });
+  };
+  const fill = (r: RoutedScene, m: RegistryModel | undefined) => {
+    r.est_credits = m ? sceneCredits(m, Number(r.duration_s)) : 0;
+  };
+  const toClaude: RoutedScene[] = [];
+  for (const r of out) {
+    const prev = previous?.find((p) => p.scene_order === r.scene_order && sameRouteInputs(toDraft(p), r) && p.model_id);
+    if (prev && validatePick(prev.model_id, r, registry).ok) {
+      r.model_id = prev.model_id;
+      r.fallback_model_ids = prev.fallback_model_ids.filter((f) => validatePick(f, r, registry).ok);
+      r.model_prompt = prev.model_prompt;
+      if (prev.render_status === "done" && prev.clip_path) {
+        // FR-22: an unchanged, already-rendered scene is reused, not re-rendered.
+        r.reused_from_scene_id = prev.reused_from_scene_id ?? prev.id;
+        r.clip_path = prev.clip_path;
+      }
+      r.decision = { model_id: r.model_id, reason: "Scene unchanged from the previous version; routing reused.", fallback: r.fallback_model_ids, confidence: "high", source: "reused", flagged: false, flag_reason: null, attempts: 0 };
+      fill(r, registry.find((m) => m.model_id === r.model_id));
+      if (r.clip_path) r.est_credits = 0;
+      continue;
+    }
+    const pin = pins.find((p) => p.shot_type === r.shot_type);
+    if (pin && validatePick(pin.model_id, r, registry).ok) {
+      const ranked = rankModels({ scene_order: r.scene_order, duration_s: Number(r.duration_s), shot_type: r.shot_type, treatment: "animate", tags: tagsFor(r) }, registry);
+      const fb = pin.fallback_model_id && validatePick(pin.fallback_model_id, r, registry).ok ? pin.fallback_model_id : ranked.find((m) => m.model_id !== pin.model_id)?.model_id;
+      r.model_id = pin.model_id;
+      r.fallback_model_ids = fb ? [fb] : []; // a pinned scene gets one automatic fallback
+      r.model_prompt = null; // Claude does not write a model_prompt for pinned scenes
+      r.decision = { model_id: pin.model_id, reason: `Pinned by ops for ${r.shot_type} shots.`, fallback: r.fallback_model_ids, confidence: "high", source: "pin", flagged: false, flag_reason: null, attempts: 0 };
+      fill(r, registry.find((m) => m.model_id === pin.model_id));
+      continue;
+    }
+    toClaude.push(r);
+  }
+
+  if (toClaude.length) {
+    const inputs: RouterSceneInput[] = toClaude.map((r) => {
+      const a = assetMap.get(r.background_asset_id);
+      const photo: AssetSummary | null = a
+        ? { id: a.id, area: a.area, angle: a.angle, subject: a.subject, people_visible: a.people_visible, faces_visible: a.faces_visible, text_visible: a.text_visible, animation_suitability: a.animation_suitability, motion_tags: a.motion_tags }
+        : null;
+      return { scene_order: r.scene_order, role: r.role, duration_s: Number(r.duration_s), shot_type: r.shot_type, motion_prompt: r.motion_prompt, subject_description: r.subject_description, tags: tagsFor(r), photo };
+    });
+    const ai = getAi();
+    const pending = new Map(inputs.map((i) => [i.scene_order, i]));
+    const accepted = new Map<number, { pick: RouterPick; attempts: number }>();
+    let feedback: string[] | undefined;
+    for (let attempt = 1; attempt <= 2 && pending.size > 0; attempt++) {
+      let result: RouterPick[] = [];
+      try {
+        result = (await ai.route({ brief, scenes: [...pending.values()], models: usable, feedback })).decisions;
+      } catch (e) {
+        feedback = [`Router call failed: ${String(e)}`];
+        continue;
+      }
+      feedback = [];
+      for (const input of [...pending.values()]) {
+        const pick = result.find((d) => d.scene_order === input.scene_order);
+        if (!pick) {
+          feedback.push(`scene ${input.scene_order}: no decision returned`);
+          continue;
+        }
+        if (pick.model_id === null) {
+          // Claude says nothing fits; do not guess.
+          accepted.set(input.scene_order, { pick, attempts: attempt });
+          pending.delete(input.scene_order);
+          continue;
+        }
+        const v = validatePick(pick.model_id, input, registry);
+        if (!v.ok) {
+          feedback.push(`scene ${input.scene_order}: ${v.error}`);
+          continue;
+        }
+        accepted.set(input.scene_order, { pick, attempts: attempt });
+        pending.delete(input.scene_order);
+      }
+    }
+    for (const r of toClaude) {
+      const input = inputs.find((i) => i.scene_order === r.scene_order)!;
+      const ranked = rankModels({ scene_order: r.scene_order, duration_s: Number(r.duration_s), shot_type: r.shot_type, treatment: "animate", tags: input.tags }, registry);
+      const acc = accepted.get(r.scene_order);
+      if (acc && acc.pick.model_id) {
+        const fallbacks = acc.pick.fallback.filter((f) => f !== acc.pick.model_id && validatePick(f, r, registry).ok);
+        if (fallbacks.length === 0) {
+          const alt = ranked.find((m) => m.model_id !== acc.pick.model_id);
+          if (alt) fallbacks.push(alt.model_id);
+        }
+        const mp = acc.pick.model_prompt?.trim();
+        r.model_id = acc.pick.model_id;
+        r.fallback_model_ids = fallbacks;
+        r.model_prompt = mp && /background/i.test(mp) && !UNSAFE_MODEL_PROMPT.test(mp) ? mp : r.motion_prompt;
+        const low = acc.pick.confidence === "low";
+        r.decision = { model_id: r.model_id, reason: acc.pick.reason, fallback: fallbacks, confidence: acc.pick.confidence, source: "claude", flagged: low, flag_reason: low ? "Router confidence is low" : null, attempts: acc.attempts };
+        r.route_flag = low ? "low_confidence" : null;
+        fill(r, registry.find((m) => m.model_id === r.model_id));
+      } else if (ranked.length && !(acc && acc.pick.model_id === null)) {
+        // Claude's picks failed validation twice: use the rule ranker and flag it to ops.
+        r.model_id = ranked[0].model_id;
+        r.fallback_model_ids = ranked.slice(1, 3).map((m) => m.model_id);
+        r.model_prompt = r.motion_prompt;
+        r.decision = { model_id: r.model_id, reason: `Rule-based pick after invalid router output (${(feedback ?? []).join("; ") || "no valid pick"}).`, fallback: r.fallback_model_ids, confidence: "low", source: "rules", flagged: true, flag_reason: "Router output failed validation twice", attempts: 2 };
+        r.route_flag = "router_invalid";
+        fill(r, ranked[0]);
+      } else {
+        // No usable model: flag it; the render service sends the scene to a person.
+        const reason = acc?.pick.reason ?? "No usable model passes the hard constraints for this scene.";
+        r.model_id = null;
+        r.fallback_model_ids = [];
+        r.model_prompt = null;
+        r.decision = { model_id: null, reason, fallback: [], confidence: "low", source: acc ? "claude" : "rules", flagged: true, flag_reason: "No usable model for this scene; sent to review", attempts: acc?.attempts ?? 2 };
+        r.route_flag = "no_usable_model";
+      }
+    }
+  }
+  return out;
+}
+
+async function persistVersion(input: {
+  project: Project;
+  source: "generated" | "chat" | "inline" | "sent_back";
+  changeNote: string;
+  parent: number | null;
+  draft: StoryboardDraft;
+  routed: RoutedScene[];
+  warnings: string[];
+  caption: Caption;
+  actor: string;
+  state: VersionState;
+}): Promise<Version> {
+  const meta = await registryMeta();
+  const versionId = newId("ver_");
+  const runtime = runtimeOf(input.routed);
+  const estimate = Math.round(input.routed.reduce((s, r) => s + r.est_credits, 0) * 100) / 100;
+  await tx(async (t) => {
+    const cur = await t.query<{ v: number }>("SELECT COALESCE(MAX(version), 0) AS v FROM storyboard_versions WHERE project_id = $1", [input.project.id]);
+    const version = Number(cur[0].v) + 1;
+    await t.query(
+      `INSERT INTO storyboard_versions (id, project_id, version, parent_version, source, change_note, state, music_mood, rationale, runtime_s, estimated_credits,
+         validation_warnings, registry_version, caption, hashtags)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      [versionId, input.project.id, version, input.parent, input.source, input.changeNote, input.state, input.draft.music_mood, input.draft.rationale, runtime, estimate, json(input.warnings), meta.global_version, input.caption.caption, json(input.caption.hashtags)],
+    );
+    for (const r of input.routed) {
+      const sceneId = newId("scene_");
+      await t.query(
+        `INSERT INTO scenes (id, storyboard_version_id, scene_order, role, duration_s, background_asset_id, treatment, shot_type,
+           motion_prompt, model_prompt, subject_description, model_id, fallback_model_ids, route_flag, render_status, clip_path, reused_from_scene_id,
+           voiceover, on_screen_text, est_credits)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        [
+          sceneId, versionId, r.scene_order, r.role, r.duration_s, r.background_asset_id, r.treatment, r.shot_type,
+          r.motion_prompt, r.model_prompt, r.subject_description, r.model_id, json(r.fallback_model_ids), r.route_flag,
+          r.clip_path ? "done" : "pending", r.clip_path, r.reused_from_scene_id, r.voiceover, r.on_screen_text, r.est_credits,
+        ],
+      );
+      if (r.decision) {
+        await t.query(
+          `INSERT INTO router_decisions (id, scene_id, storyboard_version_id, model_id, reason, fallback, confidence, registry_version, source, flagged, flag_reason, attempts)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [newId("rd_"), sceneId, versionId, r.decision.model_id, r.decision.reason, json(r.decision.fallback), r.decision.confidence, meta.global_version, r.decision.source, r.decision.flagged, r.decision.flag_reason, Math.max(1, r.decision.attempts)],
+        );
+      }
+    }
+    await t.query("UPDATE projects SET current_version = $2, status = 'storyboard', updated_at = now() WHERE id = $1", [input.project.id, version]);
+  });
+  const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [versionId]);
+  await audit(input.actor, "storyboard.version_created", "storyboard_version", versionId, { project: input.project.id, version: v.version, source: input.source, estimate });
+  return v;
+}
+
+export async function generateStoryboard(projectId: string, actor: string): Promise<Version> {
+  return inProjectScope(projectId, () => generateStoryboardImpl(projectId, actor));
+}
+
+async function generateStoryboardImpl(projectId: string, actor: string): Promise<Version> {
+  const p = await getProject(projectId);
+  if (!p.improved_brief) throw new UserError("Write the brief first.");
+  if (p.current_version > 0) throw new UserError("This project already has a storyboard.");
+  const ai = getAi();
+  const business = await businessContext(p.business_id);
+  const assets = await eligibleAssetSummaries(p.business_id);
+  const concept = p.concept_id ? await maybe<{ suggested_asset_ids: string[] }>("SELECT suggested_asset_ids FROM concepts WHERE id = $1", [p.concept_id]) : null;
+  const suggestedAssetIds = concept?.suggested_asset_ids ?? [];
+  const built = await buildDraft(p, p.improved_brief, (feedback) => ai.draftStoryboard({ brief: p.improved_brief!, business, assets, suggestedAssetIds, feedback }));
+  const routed = await routeScenes(p.improved_brief, built.draft.scenes, await getAssets(p.business_id), null);
+  if (built.draft.title) await q("UPDATE projects SET title = $2 WHERE id = $1 AND origin <> 'manual'", [projectId, built.draft.title.slice(0, 80)]);
+  return persistVersion({ project: p, source: "generated", changeNote: "First draft", parent: null, draft: built.draft, routed, warnings: built.warnings, caption: built.caption, actor, state: "draft" });
+}
+
+async function assertEditable(p: Project): Promise<Version> {
+  const latest = await latestVersion(p.id);
+  const e = canEdit(latest);
+  if (!e.ok || !latest) throw new UserError(e.reason ?? "This storyboard cannot be edited.");
+  return latest;
+}
+
+/** FR-8: inline chat edit creates a new version; only changed scenes are re-routed (FR-14). */
+export async function reviseByChat(projectId: string, businessId: string, actor: string, instruction: string): Promise<Version> {
+  return inProjectScope(projectId, () => reviseByChatImpl(projectId, businessId, actor, instruction));
+}
+
+async function reviseByChatImpl(projectId: string, businessId: string, actor: string, instruction: string): Promise<Version> {
+  const p = await getProject(projectId, businessId);
+  const latest = await assertEditable(p);
+  if (!instruction.trim()) throw new UserError("Describe the change.");
+  const prevScenes = await getScenes(latest.id);
+  const current: StoryboardDraft = { title: p.title, music_mood: latest.music_mood, rationale: latest.rationale, scenes: prevScenes.map(toDraft) };
+  const ai = getAi();
+  const business = await businessContext(p.business_id);
+  const assets = await eligibleAssetSummaries(p.business_id);
+  let note = "";
+  const built = await buildDraft(p, p.improved_brief!, async (feedback) => {
+    const r = await ai.reviseStoryboard({ brief: p.improved_brief!, business, assets, current, instruction: instruction.slice(0, 1000), feedback });
+    note = r.change_note;
+    return r;
+  });
+  const routed = await routeScenes(p.improved_brief!, built.draft.scenes, await getAssets(p.business_id), prevScenes);
+  return persistVersion({ project: p, source: "chat", changeNote: note || instruction.slice(0, 200), parent: latest.version, draft: built.draft, routed, warnings: built.warnings, caption: built.caption, actor, state: "revised" });
+}
+
+export interface InlineEdit {
+  scene_order: number;
+  voiceover?: string;
+  on_screen_text?: string;
+  duration_s?: number;
+  background_asset_id?: string;
+  treatment?: SceneDraft["treatment"];
+  motion_prompt?: string;
+}
+
+/** FR-8: direct line edits. Validated in code; no Claude call except routing changed scenes. */
+export async function reviseInline(projectId: string, businessId: string, actor: string, edits: InlineEdit[]): Promise<Version> {
+  return inProjectScope(projectId, () => reviseInlineImpl(projectId, businessId, actor, edits));
+}
+
+async function reviseInlineImpl(projectId: string, businessId: string, actor: string, edits: InlineEdit[]): Promise<Version> {
+  const p = await getProject(projectId, businessId);
+  const latest = await assertEditable(p);
+  const prevScenes = await getScenes(latest.id);
+  const scenes = prevScenes.map((s) => {
+    const e = edits.find((x) => x.scene_order === s.scene_order);
+    const d = toDraft(s);
+    if (!e) return d;
+    const next: SceneDraft = {
+      ...d,
+      voiceover: e.voiceover ?? d.voiceover,
+      on_screen_text: e.on_screen_text ?? d.on_screen_text,
+      duration_s: e.duration_s ?? d.duration_s,
+      background_asset_id: e.background_asset_id ?? d.background_asset_id,
+      treatment: e.treatment ?? d.treatment,
+      motion_prompt: e.motion_prompt ?? d.motion_prompt,
+    };
+    if (!next.motion_prompt.trim()) next.motion_prompt = "Gentle, natural motion in the scene with a slow camera move.";
+    return next;
+  });
+  const sources = await factSourcesForProject(p);
+  const check = await checkDraft(p, p.improved_brief!, { title: p.title, music_mood: latest.music_mood, rationale: latest.rationale, scenes }, sources);
+  if (check.errors.length) throw new ValidationFailure(check.errors);
+  const changed = edits.map((e) => `scene ${e.scene_order}`).join(", ");
+  const routed = await routeScenes(p.improved_brief!, check.scenes, await getAssets(p.business_id), prevScenes);
+  const caption = { caption: latest.caption, hashtags: latest.hashtags };
+  const capCheck = validateFacts([{ field: "caption", text: caption.caption }], sources);
+  const warnings = capCheck.ok ? check.warnings : [...check.warnings, "The caption states a fact with no source; edit it before posting."];
+  return persistVersion({
+    project: p,
+    source: "inline",
+    changeNote: `Edited ${changed}`,
+    parent: latest.version,
+    draft: { title: p.title, music_mood: latest.music_mood, rationale: latest.rationale, scenes: check.scenes },
+    routed,
+    warnings,
+    caption,
+    actor,
+    state: "revised",
+  });
+}
+
+/**
+ * Approval (FR-18, FR-19, FR-35). One button; only the latest version, and
+ * credits are spent only from here. The owner approves the estimated credits.
+ */
+export async function approveVersion(projectId: string, businessId: string, versionNumber: number, userId: string): Promise<Version> {
+  const p = await getProject(projectId, businessId);
+  if (p.origin === "auto") throw new UserError("Automatic projects are approved by policy, not here.");
+  const v = await getVersion(projectId, versionNumber);
+  const latest = await latestVersion(projectId);
+  const ok = canApprove(v, latest?.version ?? 0);
+  if (!ok.ok) throw new UserError(ok.reason!);
+  // Re-validate against the library as it is now (a photo may have been deleted).
+  const check = validateStoryboard((await getScenes(v.id)).map(toDraft), { assets: await assetEligibility(p.business_id), brief: p.improved_brief });
+  if (check.errors.length) throw new ValidationFailure(check.errors);
+  await q("UPDATE storyboard_versions SET state = 'approved', approval_type = 'person', approved_by = $2, approved_at = now() WHERE id = $1 AND state IN ('draft','revised')", [v.id, userId]);
+  const approved = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [v.id]);
+  await audit(userId, "storyboard.approved", "storyboard_version", v.id, { approval_type: "person", estimated_credits: v.estimated_credits });
+  const { startRender } = await import("./render");
+  await startRender(approved.id, userId);
+  return one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [v.id]);
+}
+
+/** Used by automatic runs: build version 1 from a concept-derived brief. Throws ValidationFailure to skip the run. */
+export async function buildAutomaticVersion(projectId: string): Promise<Version> {
+  return generateStoryboard(projectId, "automation");
+}
+
+export { toDraft };

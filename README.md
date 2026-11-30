@@ -1,0 +1,102 @@
+# Rample.ai video marketing pipeline
+
+An implementation of **PRD v3: Rample.ai Video Marketing Pipeline** (BAXA Consulting, Fall 2026). Local small businesses of any type turn a one-line idea, or no idea at all, into a short vertical ad built from their own photos, checked by a person before it posts.
+
+## Run it
+
+Requirements: Node 22+, FFmpeg/ffprobe on the PATH.
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Open http://localhost:3000, sign in as `test@rample.ai` / `baxatest`, fill in the business profile, upload 6+ photos covering 4+ areas, and start a video. Every scene is rendered by a real video model through Higgsfield, so `HIGGSFIELD_API_KEY` is required and every render spends real credits; there is no mock media mode. Without a Claude key, a deterministic stand-in writes the briefs and storyboards; without Instagram keys, a demo connection is used and nothing is posted.
+
+Every scene is an AI-animated clip. The registry holds only Kling 4.0, Seedance 2.5 and Wan 3.0 Prime, and Claude picks the best one per scene on quality alone; cost is never a routing factor. There are no still-photo, zoom or pan scenes.
+
+**Pre-production test mode** is on unless `PRE_PRODUCTION=false`: Automatic Mode can be tested from the Marketing page with *Run an automatic video now* (any number of times) and *Advance now*, with no Instagram linking (a demo connection is used while Instagram is in demo mode), no consent box, and no weekly cap, 24-hour gap or 14-day variety rule. Set `PRE_PRODUCTION=false` in Vercel to restore those gates for launch.
+
+**Review tab: major problems only.** Nothing has to be accepted: there is no reviewer step before Auto-post and no grading of model picks. A video goes to the Review tab only when a scene fails on every model or the finished file fails its technical check twice. While anything is waiting, every page shows a red *Action needed* banner with an *Open the Review tab* button, the Review link shows a red count, and the notification links straight there.
+
+This version has a single account (`test@rample.ai`, set in `src/lib/server/accounts.ts`) that can use every page, including the Review tab, Model registry and Ops tools. There is no sign-up; the account is created on its first login.
+
+Set the keys in `.env.example` to go live piece by piece (Claude, providers, Shotstack, ElevenLabs, Instagram, Supabase). Media is always live (real AI motion from Kling, Seedance and Wan) and spends real provider credits with **no spend gate and no budget cap**: rendering starts as soon as a storyboard is approved (or an automatic run builds one), and spend is only recorded in the monthly ledger. Each video in the Content Studio shows its **API cost in dollars**: video renders (billed seconds times Higgsfield's published per-second price for Kling 4.0, Seedance 2.5 and Wan 3.0 Prime, successful renders only) plus every Claude call made for it, priced from its token usage, including its share of the idea batch it came from. Photo tagging is library-wide and not charged to any one video.
+
+## Checks
+
+```bash
+npm test
+```
+
+```bash
+npm run typecheck
+```
+
+```bash
+npm run build
+```
+
+```bash
+npm run router-test -- router-test.csv
+```
+
+```bash
+npm run concept-test -- concept-test.csv
+```
+
+`npm test` runs unit tests for every rule and an end-to-end test of the whole pipeline with a test-only fake video provider (Manual Mode, provider fallback, assembly and technical checks, Suggest ideas, steer, Review first, Auto-post with no reviewer step, major problems reaching the Review tab, database-enforced consent gate). The two harnesses are the offline router test (30 prompts, CSV for UI/UX grading) and the concept test (10 profiles from different industries, zero invented facts required).
+
+## How the PRD maps to the code
+
+| PRD | Where |
+| --- | --- |
+| Schema (Section 11), DB-enforced consent gate | `db/migrations/0001_init.sql` (render gate dropped in `0006_remove_render_gate.sql`) |
+| Model registry: Kling 4.0, Seedance 2.5, Wan 3.0 Prime (Higgsfield and Pika models only) | `db/migrations/0003_top_models_all_animated.sql` |
+| Fact validator (6.1, 6.2, FR-31.11) | `src/lib/core/facts.ts` |
+| Storyboard hard limits and hook rule (6.4, 6.5, FR-7, FR-33) | `src/lib/core/storyboard-rules.ts` |
+| Routing rules, pick validation, usable rule (5) | `src/lib/core/router-rules.ts` |
+| Retries, version state machine (FR-18/19/21/27/35) | `src/lib/core/pipeline-rules.ts` |
+| Library minimum, variety, eligibility, technical check (7) | `src/lib/core/automation-rules.ts` |
+| Claude prompts, structured outputs, mock | `src/lib/server/ai/` |
+| Brief, storyboard, routing, revisions, approval | `src/lib/server/pipeline/storyboard.ts` |
+| Render service | `src/lib/server/pipeline/render.ts` |
+| Assembly and delivery | `src/lib/server/pipeline/assemble.ts`, `src/lib/server/media/assembly.ts` |
+| Concepts, Suggest ideas, steer | `src/lib/server/pipeline/concepts.ts` |
+| Automatic Mode runs, scheduler, settings | `src/lib/server/pipeline/automation.ts` |
+| Final checks and publish queue | `src/lib/server/pipeline/publish.ts`, `src/lib/server/social/instagram.ts` |
+| Review tab actions, feedback | `src/lib/server/pipeline/review.ts`, `feedback.ts` |
+| Job runner | `src/lib/server/jobs.ts`, `src/instrumentation.ts`, `scripts/worker.ts` |
+| Pages | `src/app/` |
+
+## Section 15 gaps, as addressed here
+
+- **Accounts**: this version uses one hardcoded account with access to everything; sessions are stored hashed.
+- **Job runner**: jobs advance from an in-process loop, `npm run worker`, or `/api/cron/tick`; nothing depends on an open page.
+- **No automated visual QA**: only provider-failure retries (primary, then fallback, then a person) and the final technical check.
+- **Monthly budget and spend gate**: removed. Spend is recorded per month for reporting only; no approval or budget check runs before a scene job.
+- **Full fact validator**: checks brief (flags), storyboard, voiceover, overlays, caption, dates and promotions, with one regeneration.
+- **Hook leads with the offer**: an error, not a warning.
+- **Router input**: Claude gets the full brief and each scene's photo tags.
+- **Render time shown**: per-job elapsed time and time left.
+- **Voiceover and music in every video**: ElevenLabs when configured, otherwise FFmpeg's built-in voice; licensed tracks when configured, otherwise a generated pad.
+- **Overlays**: assembled with FFmpeg (or Shotstack when its key is set).
+- **Registry evaluations**: test-scene scores, observations, and the usable rule are stored and reported.
+- **Offline router test**: `npm run router-test`.
+
+## Not verified against live services
+
+There were no keys for Claude, Higgsfield, Pika, Shotstack, ElevenLabs, Supabase, or Meta while this was built, so the live adapters are type-checked but untested end to end. The three registry models call the Higgsfield API (`https://api.higgsfield.ai`, `Authorization: Key KEY_ID:KEY_SECRET`) with request bodies taken from Higgsfield's published API references (November 2026); verify with one live render before relying on them. The Instagram adapter follows the Instagram API with Instagram Login; confirm the AI-label parameter name (`IG_AI_FLAG_PARAM`, default `is_ai_generated`) with Meta.
+
+## Deployment notes
+
+On Vercel the app uses a static FFmpeg build bundled from `@ffmpeg-installer/ffmpeg` (the system `ffmpeg` is used when one is installed), the DejaVu font in `assets/fonts`, and `/tmp` for its local file cache, with Supabase Storage as the durable copy. That build has no built-in voice, so set `ELEVENLABS_API_KEY` for voiceover; without it videos get music and a silent voice track. Photos upload one at a time and large ones are shrunk in the browser, to stay under Vercel's 4.5 MB request limit. Each job step must finish within the function time limit (300 s on Hobby).
+
+Set `DATABASE_URL` (Supabase pooler), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_SECRET`, `CRON_SECRET`, `APP_URL` and `RUN_WORKER_IN_PROCESS=false` on the web app. For long renders you can instead run `npm run worker` on a server with FFmpeg against the same database and storage. PGlite is for local development and tests only.
+
+**Rendering after approval runs on its own.** Approving a storyboard submits every scene at once and keeps the render moving in the background (`src/lib/server/drive.ts`): it checks the providers every 8 seconds, assembles the video as soon as the last clip is ready, and before each function's 300 s limit hands off to a fresh one through `/api/cron/drive` (needs `APP_URL` and `CRON_SECRET`). A provider job still pending after 12 minutes moves to its fallback model. The scheduled tick below is only a fallback.
+
+On Vercel Hobby, crons may run only once a day, so `vercel.json` schedules `/api/cron/tick` daily and `.github/workflows/cron-tick.yml` calls it every 5 minutes. Add repository secrets `APP_URL` (your deployment URL) and `CRON_SECRET` (same value as the Vercel env var) to enable it. On Vercel Pro you can set the `vercel.json` schedule back to `* * * * *` and delete the workflow.

@@ -1,0 +1,463 @@
+"use server";
+// Server actions: thin wrappers that authenticate, call the pipeline, and redirect.
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { login } from "@/lib/server/accounts";
+import { AiError } from "@/lib/server/ai";
+import { requireUser, requireSignedIn, setSessionCookie } from "@/lib/server/auth";
+import { audit } from "@/lib/server/audit";
+import { json, newId, NotFoundError, q, UserError } from "@/lib/server/db";
+import { driveAndChain, driveNeeded, FUNCTION_BUDGET_MS } from "@/lib/server/drive";
+import { tick } from "@/lib/server/jobs";
+import { deleteAsset, tagAsset, updateAssetTags, uploadPhoto } from "@/lib/server/pipeline/assets";
+import { recordExport } from "@/lib/server/pipeline/assemble";
+import { endSteer, pickConcept, setSteer, suggestIdeas, ConceptFailure } from "@/lib/server/pipeline/concepts";
+import { editCaption, submitFeedback, videoForOwner } from "@/lib/server/pipeline/feedback";
+import { deleteProject } from "@/lib/server/pipeline/projects";
+import { approveForPosting } from "@/lib/server/pipeline/publish";
+import * as registry from "@/lib/server/pipeline/registry";
+import * as review from "@/lib/server/pipeline/review";
+import { disconnect } from "@/lib/server/pipeline/social";
+import * as sb from "@/lib/server/pipeline/storyboard";
+import * as auto from "@/lib/server/pipeline/automation";
+import { putFile, signedUrl } from "@/lib/server/storage";
+import { WEEKDAYS } from "@/lib/core/vocab";
+
+const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const b = (f: FormData, k: string) => f.get(k) === "on" || f.get(k) === "true";
+
+function withParam(path: string, key: string, value: string): string {
+  const [base, hash] = path.split("#");
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}${key}=${encodeURIComponent(value.slice(0, 600))}${hash ? `#${hash}` : ""}`;
+}
+
+function messageOf(e: unknown): string {
+  if (e instanceof sb.ValidationFailure) return `The storyboard did not pass validation: ${e.errors.join(" ")}`;
+  if (e instanceof UserError || e instanceof AiError || e instanceof ConceptFailure || e instanceof NotFoundError) return e.message;
+  console.error(e);
+  return `Something went wrong: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400);
+}
+
+/** Runs fn; on error redirects back with the message, otherwise to fn's target (or back). */
+async function act(back: string, fn: () => Promise<string | void>): Promise<never> {
+  let target: string;
+  try {
+    target = (await fn()) ?? back;
+  } catch (e) {
+    target = withParam(back, "error", messageOf(e));
+  }
+  revalidatePath("/", "layout");
+  redirect(target);
+}
+
+// ------------------------------------------------------------- accounts
+
+export async function loginAction(f: FormData) {
+  await act("/login", async () => {
+    const token = await login(s(f, "email"), String(f.get("password") ?? ""));
+    await setSessionCookie(token);
+    return "/";
+  });
+}
+
+// ------------------------------------------------------------- profile
+
+export async function saveProfileAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/profile", async () => {
+    const services = s(f, "services")
+      .split("\n")
+      .map((l) => l.split("|").map((x) => x.trim()))
+      .filter(([name]) => name)
+      .map(([name, price]) => ({ name: name.slice(0, 80), price: (price ?? "").replace(/^\$/, "").slice(0, 20) }));
+    const colors = s(f, "brand_colors").split(/[\s,]+/).filter((c) => /^#?[0-9a-f]{3,8}$/i.test(c)).slice(0, 5);
+    const link = s(f, "booking_link");
+    if (link && !/^https?:\/\//i.test(link)) throw new UserError("The booking link must start with http:// or https://");
+    await q(
+      `UPDATE business_profiles SET name=$2, business_type=$3, audience=$4, extra_facts=$5, services=$6, brand_colors=$7, tone=$8, address=$9, booking_link=$10, updated_at=now() WHERE id=$1`,
+      [businessId, s(f, "name").slice(0, 120), s(f, "business_type").slice(0, 80), s(f, "audience").slice(0, 300), s(f, "extra_facts").slice(0, 2000), json(services), json(colors), s(f, "tone").slice(0, 120), s(f, "address").slice(0, 300), link.slice(0, 300)],
+    );
+    const logo = f.get("logo");
+    if (logo instanceof File && logo.size > 0) {
+      if (!/^image\/(png|jpeg|webp)$/.test(logo.type)) throw new UserError("Upload the logo as PNG, JPEG, or WebP.");
+      const path = await putFile(`businesses/${businessId}/logo-${Date.now()}.${logo.type.split("/")[1].replace("jpeg", "jpg")}`, Buffer.from(await logo.arrayBuffer()));
+      await q("UPDATE business_profiles SET logo_path = $2 WHERE id = $1", [businessId, path]);
+    }
+    await audit(user.id, "profile.updated", "business", businessId);
+    return withParam("/profile", "ok", "Profile saved.");
+  });
+}
+
+export async function addPromotionAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/profile#promotions", async () => {
+    const offer = s(f, "offer_text");
+    if (!offer) throw new UserError("Describe the offer.");
+    const start = s(f, "start_date") || new Date().toISOString().slice(0, 10);
+    const end = s(f, "end_date") || null;
+    if (end && end < start) throw new UserError("The end date must be on or after the start date.");
+    const days = WEEKDAYS.filter((d) => b(f, `day_${d}`));
+    const id = newId("promo_");
+    await q("INSERT INTO promotions (id, business_id, offer_text, price, valid_days, start_date, end_date) VALUES ($1,$2,$3,$4,$5,$6,$7)", [
+      id, businessId, offer.slice(0, 200), s(f, "price").replace(/^\$/, "").slice(0, 20), json(days), start, end,
+    ]);
+    await audit(user.id, "promotion.added", "promotion", id);
+    return withParam("/profile#promotions", "ok", "Promotion added.");
+  });
+}
+
+export async function endPromotionAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/profile#promotions", async () => {
+    await q("UPDATE promotions SET status = 'ended' WHERE id = $1 AND business_id = $2", [s(f, "id"), businessId]);
+    await audit(user.id, "promotion.ended", "promotion", s(f, "id"));
+  });
+}
+
+export async function uploadOnePhotoAction(f: FormData): Promise<{ ok: boolean; message: string }> {
+  const { user, businessId } = await requireUser();
+  const file = f.get("photo");
+  const name = String(f.get("name") ?? (file instanceof File ? file.name : "photo"));
+  try {
+    if (!(file instanceof File) || file.size === 0) throw new UserError("Choose a photo.");
+    if (!b(f, "rights")) throw new UserError("Confirm you have the right to use these photos.");
+    await uploadPhoto({ businessId, actor: user.id, filename: name, data: Buffer.from(await file.arrayBuffer()), rightsConfirmed: true, customerFace: b(f, "customer_face"), consent: b(f, "consent") });
+    return { ok: true, message: name };
+  } catch (e) {
+    return { ok: false, message: `${name}: ${messageOf(e)}` };
+  }
+}
+
+export async function finishUploadAction(added: number, failed: string[]) {
+  await requireUser();
+  revalidatePath("/", "layout");
+  if (failed.length) redirect(withParam("/onboarding", "error", `${added} photo(s) added. Some photos were not added. ${failed.join(" ")}`));
+  redirect(withParam("/onboarding", "ok", `${added} photo(s) added and tagged.`));
+}
+
+export async function updateAssetAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/onboarding", async () => {
+    await updateAssetTags(businessId, s(f, "id"), user.id, { area: s(f, "area") || undefined, customerFace: b(f, "customer_face"), consent: b(f, "consent") });
+  });
+}
+
+export async function retagAssetAction(f: FormData) {
+  const { businessId } = await requireUser();
+  await act("/onboarding", async () => {
+    const rows = await q("SELECT 1 FROM assets WHERE id = $1 AND business_id = $2", [s(f, "id"), businessId]);
+    if (!rows.length) throw new UserError("Photo not found.");
+    await tagAsset(s(f, "id"));
+  });
+}
+
+export async function deleteAssetAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/onboarding", async () => deleteAsset(businessId, s(f, "id"), user.id));
+}
+
+// ------------------------------------------------------------- Manual Mode
+
+export async function newProjectAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/dashboard", async () => {
+    const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt") });
+    return `/projects/${p.id}`;
+  });
+}
+
+export async function suggestIdeasAction() {
+  const { user, businessId } = await requireUser();
+  await act("/dashboard#ideas", async () => {
+    await suggestIdeas(businessId, user.id);
+  });
+}
+
+export async function pickIdeaAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/dashboard#ideas", async () => `/projects/${(await pickConcept(s(f, "concept_id"), businessId, user.id)).id}`);
+}
+
+export async function answerQuestionAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => sb.answerClarifying(id, businessId, user.id, s(f, "answer")));
+}
+
+export async function editBriefAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    await sb.editBrief(id, businessId, user.id, {
+      goal: s(f, "goal"),
+      offer: s(f, "offer") || null,
+      audience: s(f, "audience"),
+      tone: s(f, "tone"),
+      platform: "instagram_reels",
+      target_length_s: Math.min(15, Math.max(10, Number(s(f, "target_length_s")) || 12)),
+      hook_idea: s(f, "hook_idea"),
+      must_include_facts: s(f, "must_include_facts").split("\n").map((x) => x.trim()).filter(Boolean),
+      call_to_action: s(f, "call_to_action"),
+    });
+    return withParam(`/projects/${id}`, "ok", "Brief saved.");
+  });
+}
+
+export async function generateStoryboardAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    await sb.getProject(id, businessId);
+    await sb.generateStoryboard(id, user.id);
+  });
+}
+
+export async function reviseChatAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    await sb.reviseByChat(id, businessId, user.id, s(f, "instruction"));
+  });
+}
+
+export async function reviseInlineAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    const edit: sb.InlineEdit = { scene_order: Number(s(f, "scene_order")) };
+    const vo = f.get("voiceover");
+    const ost = f.get("on_screen_text");
+    const dur = s(f, "duration_s");
+    const bg = s(f, "background_asset_id");
+    const tr = s(f, "treatment");
+    if (vo !== null) edit.voiceover = String(vo);
+    if (ost !== null) edit.on_screen_text = String(ost);
+    if (dur) edit.duration_s = Number(dur);
+    if (bg) edit.background_asset_id = bg;
+    if (tr === "animate" || tr === "end_card") edit.treatment = tr;
+    await sb.reviseInline(id, businessId, user.id, [edit]);
+  });
+}
+
+export async function approveAction(f: FormData) {
+  const started = Date.now();
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    await sb.approveVersion(id, businessId, Number(s(f, "version")), user.id);
+    // Submit the scenes now and keep the render moving in the background until
+    // the video is assembled, instead of waiting for the next scheduled tick.
+    if (driveNeeded()) after(() => driveAndChain(id, 0, started + FUNCTION_BUDGET_MS));
+    return withParam(`/projects/${id}`, "ok", "Approved. Rendering has started; the video will be ready in a few minutes.");
+  });
+}
+
+export async function deleteProjectAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    const r = await deleteProject(id, businessId, user.id);
+    return withParam("/dashboard", "ok", `Project deleted.${r.notCancellable ? ` ${r.notCancellable} provider job(s) could not be cancelled and will finish.` : ""}`);
+  });
+}
+
+export async function feedbackAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const back = s(f, "back") || "/dashboard";
+  await act(back, async () => {
+    const thumb = s(f, "thumb") === "down" ? "down" : "up";
+    const stars = s(f, "stars") ? Number(s(f, "stars")) : null;
+    const r = await submitFeedback({ fvId: s(f, "final_video_id"), businessId, userId: user.id, thumb, reason: s(f, "reason") || null, stars, redo: b(f, "redo") });
+    if (r.held) return withParam(back, "warn", `Approved, but held instead of posted: ${r.held}`);
+    return withParam(back, "ok", r.posted ? "Approved. The video is queued to post on Instagram." : "Thanks for the feedback.");
+  });
+}
+
+export async function captionAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const back = s(f, "back") || "/dashboard";
+  await act(back, async () => {
+    await editCaption(s(f, "final_video_id"), businessId, user.id, s(f, "caption"), s(f, "hashtags"));
+    return withParam(back, "ok", "Caption saved.");
+  });
+}
+
+export async function postManualAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const back = s(f, "back") || "/dashboard";
+  await act(back, async () => {
+    const { fv, p } = await videoForOwner(s(f, "final_video_id"), businessId);
+    if (p.origin === "auto") throw new UserError("Scheduled videos are approved with a thumbs up.");
+    if (fv.publish_state === "posted") throw new UserError("Already posted.");
+    const r = await approveForPosting(fv.id, "manual", { passed: true, detail: "owner posted from the dashboard", by: user.id });
+    if (!r.queued) throw new UserError(`Not posted: ${r.checks.filter((c) => !c.passed).map((c) => c.detail).join("; ")}`);
+    return withParam(back, "ok", "Queued to post on Instagram.");
+  });
+}
+
+export async function exportAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/dashboard", async () => {
+    const { fv } = await videoForOwner(s(f, "final_video_id"), businessId);
+    if (!fv.file_path) throw new UserError("This video file is not available.");
+    await recordExport(fv.id, user.id);
+    return `${signedUrl(fv.file_path, 600)}&download=1`;
+  });
+}
+
+// ------------------------------------------------------------- Automatic Mode
+
+export async function saveAutomationAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/marketing", async () => {
+    const setting = s(f, "setting") as "off" | "review_first" | "auto_post";
+    await auto.updateAutomationSettings(businessId, user.id, { setting, weeklyCap: Number(s(f, "weekly_cap") || 1), consentConfirmed: b(f, "consent") });
+    return withParam("/marketing", "ok", "Automatic Mode settings saved. Changes apply from the next run.");
+  });
+}
+
+/** Pre-production: run Automatic Mode right now, then move its jobs forward. */
+export async function runNowAction() {
+  const { user, businessId } = await requireUser();
+  await act("/marketing#test", async () => {
+    const run = await auto.runNowForTesting(businessId, user.id);
+    if (run.outcome === "skipped") return withParam("/marketing#test", "error", `The run was skipped: ${run.skip_reason ?? "not eligible"}`);
+    await tick();
+    return withParam("/marketing#test", "ok", "Automatic run started. Rendering continues in the background; press Advance now to move it along, or open the project below.");
+  });
+}
+
+/** Pre-production: process queued renders, assembly and posting right away instead of waiting for the next tick. */
+export async function advanceNowAction() {
+  await requireUser();
+  await act("/marketing#test", async () => {
+    await tick();
+    return withParam("/marketing#test", "ok", "Jobs moved forward.");
+  });
+}
+
+export async function pauseAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/marketing", async () => auto.setPaused(businessId, user.id, s(f, "paused") === "true"));
+}
+
+export async function steerAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/marketing#steer", async () => {
+    const start = s(f, "start_date") || new Date().toISOString().slice(0, 10);
+    let end = s(f, "end_date");
+    const weeks = Number(s(f, "weeks"));
+    if (!end && weeks > 0) end = new Date(Date.parse(start) + weeks * 7 * 86_400_000 - 86_400_000).toISOString().slice(0, 10);
+    const r = await setSteer(businessId, user.id, s(f, "direction"), start, end);
+    return r.warning ? withParam("/marketing#steer", "warn", r.warning) : withParam("/marketing#steer", "ok", "Steer set.");
+  });
+}
+
+export async function endSteerAction() {
+  const { user, businessId } = await requireUser();
+  await act("/marketing#steer", async () => endSteer(businessId, user.id));
+}
+
+export async function disconnectAction() {
+  const { user, businessId } = await requireUser();
+  await act("/marketing", async () => disconnect(businessId, user.id));
+}
+
+// ------------------------------------------------------------- staff
+
+export async function reviewerApproveAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/review", async () => {
+    const r = await review.reviewerApprove(s(f, "final_video_id"), staff.id, s(f, "notes"));
+    return withParam("/staff/review", r.queued ? "ok" : "warn", r.queued ? "Approved and queued to post." : `Approved, but held in the owner's suite: ${r.reason}`);
+  });
+}
+
+export async function reviewerRejectAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/review", async () => review.reviewerReject(s(f, "final_video_id"), staff.id, s(f, "notes")));
+}
+
+export async function sendBackAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/review", async () => review.sendSceneBack(s(f, "scene_id"), s(f, "model_id"), staff.id, s(f, "notes"), s(f, "final_video_id") || null));
+}
+
+export async function technicalDecisionAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/review", async () => review.technicalDecision(s(f, "final_video_id"), staff.id, s(f, "decision") === "approve", s(f, "notes")));
+}
+
+export async function rejectProjectAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/review", async () => review.rejectStuckProject(s(f, "project_id"), staff.id, s(f, "notes") || "Rejected in review"));
+}
+
+export async function gradeAction(f: FormData) {
+  const staff = await requireSignedIn();
+  const back = s(f, "back") || "/staff/review";
+  await act(back, async () => review.gradeDecision(s(f, "decision_id"), s(f, "grade") === "agree" ? "agree" : "disagree", staff.id));
+}
+
+export async function toggleModelAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/registry", async () => registry.setEnabled(s(f, "model_id"), s(f, "enabled") === "true", staff.id));
+}
+
+export async function pinAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/registry#pins", async () => registry.setPin(s(f, "shot_type"), s(f, "model_id") || null, s(f, "fallback_model_id") || null, staff.id));
+}
+
+export async function evaluationAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/registry", async () => {
+    const list = (k: string) => s(f, k).split(",").map((x) => x.trim()).filter(Boolean);
+    const scores = s(f, "test_scores")
+      .split("\n")
+      .map((l) => l.split(",").map((x) => Number(x.trim())))
+      .filter((r) => r.length >= 5 && r.every((n) => Number.isFinite(n)))
+      .map(([scene, fidelity, realism, motion, artifacts]) => ({ scene, fidelity, realism, motion, artifacts }));
+    const status = s(f, "status") as "usable" | "usable_with_caveats" | "not_usable";
+    const r = await registry.saveEvaluation(
+      s(f, "model_id"),
+      {
+        status,
+        status_reason: s(f, "status_reason"),
+        pros: s(f, "pros"),
+        cons: s(f, "cons"),
+        best_for: list("best_for"),
+        avoid_for: list("avoid_for"),
+        prompt_guidelines: s(f, "prompt_guidelines"),
+        evidence_links: list("evidence_links"),
+        evaluator: s(f, "evaluator") || staff.email,
+        evaluated_on: s(f, "evaluated_on") || new Date().toISOString().slice(0, 10),
+        test_scores: scores,
+        observations: [],
+      },
+      staff.id,
+    );
+    const note = r.ruleSaysUsable === (status !== "not_usable") ? "Evaluation saved." : `Evaluation saved. Note: the proposed usable rule (start image and average fidelity of 4+) says ${r.ruleSaysUsable ? "usable" : "not usable"}.`;
+    return withParam("/staff/registry", "ok", note);
+  });
+}
+
+export async function revokeAutopostAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/ops", async () => auto.setAutopostRevoked(s(f, "business_id"), staff.id, s(f, "revoked") === "true"));
+}
+
+export async function globalAutopostAction(f: FormData) {
+  const staff = await requireSignedIn();
+  await act("/staff/ops", async () => auto.setAutopostGlobal(staff.id, s(f, "enabled") === "true"));
+}
+
+export async function tickNowAction() {
+  await requireSignedIn();
+  await act("/staff/ops", async () => {
+    const r = await tick();
+    return withParam("/staff/ops", "ok", `Tick: ${JSON.stringify(r)}`);
+  });
+}
