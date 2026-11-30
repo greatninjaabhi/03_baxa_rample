@@ -125,6 +125,8 @@ There were no keys for Claude, Higgsfield, Pika, Shotstack, ElevenLabs, Supabase
 
 ## Deployment notes
 
+**Production is the `main` branch.** Every push to `main` deploys to https://03-baxa-rample.vercel.app (Vercel project `03-baxa-rample`, database and storage in the Supabase project `rample-v4`). Other branches get preview deployments only.
+
 On Vercel the app uses a static FFmpeg build bundled from `@ffmpeg-installer/ffmpeg` (the system `ffmpeg` is used when one is installed), the DejaVu font in `assets/fonts`, and `/tmp` for its local file cache, with Supabase Storage as the durable copy. That build has no built-in voice, so set `ELEVENLABS_API_KEY` for voiceover; without it a video with spoken lines gets voice_status "failed", Auto-post waits for the owner, and the project page offers Retry voiceover (v4 never substitutes a silent track). Photos upload one at a time and large ones are shrunk in the browser, to stay under Vercel's 4.5 MB request limit. Each job step must finish within the function time limit (300 s on Hobby).
 
 Set `DATABASE_URL` (Supabase pooler), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_SECRET`, `CRON_SECRET`, `APP_URL` and `RUN_WORKER_IN_PROCESS=false` on the web app. For long renders you can instead run `npm run worker` on a server with FFmpeg against the same database and storage. PGlite is for local development and tests only.
