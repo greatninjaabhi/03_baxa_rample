@@ -33,9 +33,6 @@ export const config = {
     if (process.env.NODE_ENV === "production") throw new Error("APP_SECRET (16+ chars) is required in production");
     return "dev-only-insecure-secret-change-me";
   },
-  get cadenceDays() {
-    return Number(process.env.AUTO_CADENCE_DAYS ?? 7);
-  },
   get fontPath() {
     if (process.env.FONT_PATH) return process.env.FONT_PATH;
     const system = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";

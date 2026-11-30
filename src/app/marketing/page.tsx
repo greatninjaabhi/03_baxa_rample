@@ -41,7 +41,7 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
   const { businessId } = await requireUser();
   const [b, conn, steer, meta, status] = await Promise.all([getBusiness(businessId), liveConnection(businessId), activeSteer(businessId), registryMeta(), weekStatus(businessId)]);
   const slots = effectiveSlots(b.post_slots, b.weekly_video_cap);
-  const slotRows = [...slots, ...defaultSlots(3)].slice(0, 3);
+  const slotRows = slots.length ? slots : defaultSlots(b.weekly_video_cap);
   const asap = b.post_slots === ASAP;
   const prefs = { approvals: true, problems: true, posted: true, ...(b.notify_prefs ?? {}) } as Record<EmailGroup, boolean>;
   const hasRun = (await q("SELECT 1 FROM automation_runs WHERE business_id = $1 AND project_id IS NOT NULL LIMIT 1", [businessId])).length > 0;
@@ -143,7 +143,7 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
                 <input type="time" name={`slot_time_${i}`} defaultValue={slot.time} aria-label={`Video ${i + 1} time`} />
               </div>
             ))}
-            <span className="muted">One posting time per video per week: only the first {b.weekly_video_cap} {b.weekly_video_cap === 1 ? "is" : "are"} used for your limit of {b.weekly_video_cap}. Each video is started a few hours ahead so it is ready on time.</span>
+            <span className="muted">One posting time per video per week. If you change the weekly limit, save once to get the default times for the new limit, then adjust them. Each video is started a few hours ahead so it is ready on time.</span>
           </div>
           <label className="row" style={{ fontWeight: 400 }}><input type="checkbox" name="asap" defaultChecked={asap} /> Post each video as soon as it is ready instead (runs happen {cadenceText(b.weekly_video_cap)})</label>
           <label className="row" style={{ fontWeight: 400 }}><input type="checkbox" name="plan_approval" defaultChecked={b.plan_approval_required} /> Approve the plan first: stop after the storyboard (no render credits) until I approve it</label>

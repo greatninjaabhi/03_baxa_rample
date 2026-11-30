@@ -1,6 +1,28 @@
-# Rample.ai video marketing pipeline
+# Rample Video Studio (v4)
 
-An implementation of **PRD v3: Rample.ai Video Marketing Pipeline** (BAXA Consulting, Fall 2026). Local small businesses of any type turn a one-line idea, or no idea at all, into a short vertical ad built from their own photos, checked by a person before it posts.
+An implementation of **PRD v4: Rample Video Studio**, built on the v3 baseline (PRD v3: Rample.ai Video Marketing Pipeline, BAXA Consulting, Fall 2026; `02_BAXA_RAMPLE` at commit `c9f7410`). Local small businesses of any type turn a one-line idea, or no idea at all, into a short vertical ad built from their own photos.
+
+## What v4 adds
+
+| Milestone | Requirement | Where |
+| --- | --- | --- |
+| M1 | AM4-1 Off, Pause and Review first are honored at every point up to posting; held videos keep the manual path | `pipeline/automation.ts` (`cancelInFlight`, `downgradeQueued`), `pipeline/publish.ts` (`runFinalChecks`, `processPublishJobs`), `pipeline/assemble.ts` (`deliver`), `core/automation-rules.ts` (`postingDecision`) |
+| M1 | AM4-2 Policy approvals enforced before rendering and before posting; invalidated on setting, cap and Ops changes | `automation.ts` (`invalidatePolicies`, `policyStatus`), `render.ts` (`startRender`) |
+| M1 | AM4-3 Run lease, retry ladder, stuck-run sweeper; photos or settings make an owner-fixable retry due at once | `automation.ts` (`schedulerTick`, `endWithoutVideo`, `sweepStuckRuns`), `core/automation-rules.ts` (`retryPlan`, `SKIP_CODES`) |
+| M1 | AM4-6 A missing voiceover is never a silent success: voice_status, technical check, downgrade, Retry voiceover | `voice/index.ts`, `assemble.ts`, `publish.ts` (voice check) |
+| M2 | AM4-4 / AM4-5 / AM4-7 Cap-driven cadence, slots in the owner's time zone (DST-safe), no instant run, "Make my first video now", grace window | `core/schedule.ts`, `automation.ts`, Marketing page |
+| M2 | AM4-9 "This week" status panel | `pipeline/status.ts`, Marketing page |
+| M3 | AM4-8 Claude vision check of the raw clips before assembly (own job step), re-render, borderline and error fail safe | `core/visual-qa.ts`, `pipeline/qa.ts`, `scripts/qa-calibrate.ts`, Models page |
+| M4 | AM4-13 ElevenLabs voice service: retries, quota, concurrency, fit, cache, cost per video, loudness and ducking | `voice/`, `usage.ts`, `media/assembly.ts`, `scripts/voice-smoke.ts` |
+| M4 | AM4-14 Typed brief facts and a real call to action | `core/brief.ts`, `pipeline/concepts.ts` (`conceptToBrief`) |
+| M4 | AM4-11 No subtitles by default, verified business details only, presets on both assembly paths, restyle without re-render | `core/caption-style.ts`, `core/details.ts`, `core/text-plan.ts`, `media/assembly.ts`, Profile and project pages |
+| M4 | AM4-12 Post caption preferences, enforced in code; Regenerate caption | `core/caption-prefs.ts`, `pipeline/storyboard.ts` |
+| M5 | AM4-10 Email alerts (Resend), preferences, one per kind per day, reminder, deliveries on Ops | `email/`, `pipeline/notify.ts` |
+| M6 | AM4-15 Built-in US calendar, promotion timing, owner calendar with mutes | `core/calendar-builtin.ts`, `core/calendar.ts`, `pipeline/calendar.ts`, `/calendar` |
+| M6 | AM4-16 / AM4-17 Ten idea types with prerequisites and rotation; 4 scored candidates per run, Claude only breaks ties; Suggest ideas shows the top 3 of 6 | `core/ideation.ts`, `pipeline/concepts.ts` |
+| Later | AM4-18 "Approve the plan first" | `automation.ts` (`approvePlan`), project page |
+
+Schema changes are in `db/migrations/0009_automatic_mode_v4.sql` (there is still no 0004). Open-question defaults follow the PRD's suggested answers (Q1 to Q23); for example Q1 lets submitted jobs finish, Q3 drops `settings_version`, Q4 runs QA as its own step, Q5 uses Resend, and Q9 runs QA on Manual Mode videos as a warning only.
 
 ## Run it
 
@@ -48,6 +70,16 @@ npm run router-test -- router-test.csv
 npm run concept-test -- concept-test.csv
 ```
 
+```bash
+npm run voice-smoke
+```
+
+```bash
+npm run qa-calibrate -- labels.csv qa-calibration.csv
+```
+
+`npm test` also runs the v4 acceptance tests: `tests/v4-core.test.ts` (rules) and `tests/v4-pipeline.test.ts` (every AM4-1 row, policy invalidation, scheduler lease, retries and recovery with a fake clock, cap cadence, the voice service against a stub ElevenLabs server, each visual-check branch, details-only golden frames, email delivery, and a 12-run rotation simulation at a cap of 3). The extended concept test runs 8 automatic runs per sample profile across calendar windows and reports distinct types and invented facts (must be 0). `voice-smoke` and `qa-calibrate` call the real providers and are not part of `npm test`.
+
 `npm test` runs unit tests for every rule and an end-to-end test of the whole pipeline with a test-only fake video provider (Manual Mode, provider fallback, assembly and technical checks, Suggest ideas, steer, Review first, Auto-post with no reviewer step, major problems reaching the Review tab, database-enforced consent gate). The two harnesses are the offline router test (30 prompts, CSV for UI/UX grading) and the concept test (10 profiles from different industries, zero invented facts required).
 
 ## How the PRD maps to the code
@@ -93,7 +125,7 @@ There were no keys for Claude, Higgsfield, Pika, Shotstack, ElevenLabs, Supabase
 
 ## Deployment notes
 
-On Vercel the app uses a static FFmpeg build bundled from `@ffmpeg-installer/ffmpeg` (the system `ffmpeg` is used when one is installed), the DejaVu font in `assets/fonts`, and `/tmp` for its local file cache, with Supabase Storage as the durable copy. That build has no built-in voice, so set `ELEVENLABS_API_KEY` for voiceover; without it videos get music and a silent voice track. Photos upload one at a time and large ones are shrunk in the browser, to stay under Vercel's 4.5 MB request limit. Each job step must finish within the function time limit (300 s on Hobby).
+On Vercel the app uses a static FFmpeg build bundled from `@ffmpeg-installer/ffmpeg` (the system `ffmpeg` is used when one is installed), the DejaVu font in `assets/fonts`, and `/tmp` for its local file cache, with Supabase Storage as the durable copy. That build has no built-in voice, so set `ELEVENLABS_API_KEY` for voiceover; without it a video with spoken lines gets voice_status "failed", Auto-post waits for the owner, and the project page offers Retry voiceover (v4 never substitutes a silent track). Photos upload one at a time and large ones are shrunk in the browser, to stay under Vercel's 4.5 MB request limit. Each job step must finish within the function time limit (300 s on Hobby).
 
 Set `DATABASE_URL` (Supabase pooler), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_SECRET`, `CRON_SECRET`, `APP_URL` and `RUN_WORKER_IN_PROCESS=false` on the web app. For long renders you can instead run `npm run worker` on a server with FFmpeg against the same database and storage. PGlite is for local development and tests only.
 

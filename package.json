@@ -1,6 +1,6 @@
 {
-  "name": "rample-video-pipeline",
-  "version": "0.1.0",
+  "name": "rample-video-studio",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,9 @@
     "router-test": "tsx scripts/router-test.ts",
     "concept-test": "tsx scripts/concept-test.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "voice-smoke": "tsx scripts/voice-smoke.ts",
+    "qa-calibrate": "tsx scripts/qa-calibrate.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
