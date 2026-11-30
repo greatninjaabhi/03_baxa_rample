@@ -16,7 +16,7 @@ export function ServicesEditor({ initial }: { initial: Service[] }) {
   return (
     <div className="stack">
       {rows.map((r, i) => (
-        <div key={r.key} className="row">
+        <div key={r.key} className="row" style={{ flexWrap: "nowrap" }}>
           <input
             name="service_name"
             type="text"
@@ -25,7 +25,7 @@ export function ServicesEditor({ initial }: { initial: Service[] }) {
             maxLength={80}
             value={r.name}
             onChange={(e) => update(r.key, { name: e.target.value })}
-            style={{ flex: "2 1 200px" }}
+            style={{ flex: "2 1 0", minWidth: 0 }}
           />
           <input
             name="service_price"
@@ -36,7 +36,7 @@ export function ServicesEditor({ initial }: { initial: Service[] }) {
             maxLength={20}
             value={r.price}
             onChange={(e) => update(r.key, { price: e.target.value })}
-            style={{ flex: "1 1 100px" }}
+            style={{ flex: "1 1 0", minWidth: 0 }}
           />
           <button type="button" className="ghost" aria-label={`Remove service ${i + 1}`} onClick={() => remove(r.key)}>Remove</button>
         </div>
