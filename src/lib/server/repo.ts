@@ -55,6 +55,7 @@ export interface Asset extends AssetLike {
   quality_issues: string[];
   motion_tags: string[];
   rights_confirmed: boolean;
+  disabled: boolean;
   created_at: Date;
 }
 

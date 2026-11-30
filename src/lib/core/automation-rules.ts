@@ -11,11 +11,14 @@ export interface AssetLike {
   customer_face: boolean;
   consent: boolean;
   animation_suitability: string;
+  /** Set by the owner: kept in the library but never used in videos. */
+  disabled?: boolean;
   created_at?: string | Date;
 }
 
 /** FR-31.12: customer faces only with consent; low-resolution photos are excluded. */
 export function photoEligibility(a: AssetLike): { eligible: boolean; reason?: string } {
+  if (a.disabled) return { eligible: false, reason: "disabled" };
   if (a.tag_status !== "tagged") return { eligible: false, reason: "not tagged yet" };
   if (a.low_res) return { eligible: false, reason: "low resolution" };
   if (a.bad_orientation) return { eligible: false, reason: "unusable orientation" };

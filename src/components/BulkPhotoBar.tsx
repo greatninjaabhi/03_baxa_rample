@@ -1,0 +1,57 @@
+"use client";
+// Mass select in the photo library: the checkboxes on each photo card belong to
+// this form through their `form` attribute, so the cards' own edit forms stay separate.
+import { useEffect, useState } from "react";
+import { useFormStatus } from "react-dom";
+
+const selector = (formId: string) => `input[type=checkbox][name=ids][form="${formId}"]`;
+
+function Buttons({ count }: { count: number }) {
+  const { pending } = useFormStatus();
+  const off = pending || count === 0;
+  return (
+    <>
+      <button type="submit" name="op" value="disable" disabled={off}>Disable</button>
+      <button type="submit" name="op" value="enable" disabled={off}>Enable</button>
+      <button
+        type="submit"
+        name="op"
+        value="delete"
+        className="danger"
+        disabled={off}
+        onClick={(e) => {
+          if (!confirm(`Delete ${count} photo${count === 1 ? "" : "s"}? This cannot be undone.`)) e.preventDefault();
+        }}
+      >
+        Delete
+      </button>
+      {pending && <span className="small muted">Working…</span>}
+    </>
+  );
+}
+
+export function BulkPhotoBar({ formId, action, total }: { formId: string; action: (f: FormData) => void | Promise<void>; total: number }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const update = () => setCount(document.querySelectorAll(`${selector(formId)}:checked`).length);
+    const boxes = Array.from(document.querySelectorAll<HTMLInputElement>(selector(formId)));
+    boxes.forEach((b) => b.addEventListener("change", update));
+    update();
+    return () => boxes.forEach((b) => b.removeEventListener("change", update));
+  }, [formId, total]);
+  const setAll = (checked: boolean) => {
+    document.querySelectorAll<HTMLInputElement>(selector(formId)).forEach((b) => (b.checked = checked));
+    setCount(checked ? total : 0);
+  };
+  if (!total) return null;
+  return (
+    <form id={formId} action={action} className="card row bulk-bar">
+      <strong>{count ? `${count} selected` : "Select photos"}</strong>
+      <button type="button" className="ghost" onClick={() => setAll(true)}>Select all</button>
+      <button type="button" className="ghost" onClick={() => setAll(false)} disabled={!count}>Clear</button>
+      <span className="bulk-sep" aria-hidden="true" />
+      <Buttons count={count} />
+      <span className="small muted">Disabled photos stay here but are never used in new videos.</span>
+    </form>
+  );
+}

@@ -373,10 +373,10 @@ describe("Vercel defaults", () => {
   it("derives the Supabase URL from a pooler or direct DATABASE_URL, and the app URL from Vercel", async () => {
     const { supabaseProjectUrl } = await import("@/lib/server/storage");
     const ref = "szrljexchtrggcxpgzem";
-    expect(supabaseProjectUrl({ DATABASE_URL: `postgresql://postgres.${ref}:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres` } as NodeJS.ProcessEnv)).toBe(`https://${ref}.supabase.co`);
-    expect(supabaseProjectUrl({ DATABASE_URL: `postgresql://postgres:pw@db.${ref}.supabase.co:5432/postgres` } as NodeJS.ProcessEnv)).toBe(`https://${ref}.supabase.co`);
-    expect(supabaseProjectUrl({ SUPABASE_URL: "https://abc.supabase.co/rest/v1/", DATABASE_URL: "" } as NodeJS.ProcessEnv)).toBe("https://abc.supabase.co");
-    expect(supabaseProjectUrl({ DATABASE_URL: "postgresql://u:p@localhost/db" } as NodeJS.ProcessEnv)).toBeNull();
+    expect(supabaseProjectUrl({ DATABASE_URL: `postgresql://postgres.${ref}:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres` } as unknown as NodeJS.ProcessEnv)).toBe(`https://${ref}.supabase.co`);
+    expect(supabaseProjectUrl({ DATABASE_URL: `postgresql://postgres:pw@db.${ref}.supabase.co:5432/postgres` } as unknown as NodeJS.ProcessEnv)).toBe(`https://${ref}.supabase.co`);
+    expect(supabaseProjectUrl({ SUPABASE_URL: "https://abc.supabase.co/rest/v1/", DATABASE_URL: "" } as unknown as NodeJS.ProcessEnv)).toBe("https://abc.supabase.co");
+    expect(supabaseProjectUrl({ DATABASE_URL: "postgresql://u:p@localhost/db" } as unknown as NodeJS.ProcessEnv)).toBeNull();
     const { config } = await import("@/lib/server/config");
     const saved = { ...process.env };
     try {

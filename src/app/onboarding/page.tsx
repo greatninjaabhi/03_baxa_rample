@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { deleteAssetAction, retagAssetAction, updateAssetAction } from "../actions";
+import { bulkAssetsAction, deleteAssetAction, retagAssetAction, updateAssetAction } from "../actions";
+import { BulkPhotoBar } from "@/components/BulkPhotoBar";
 import { Flash } from "@/components/Flash";
 import { UploadPhotos } from "@/components/UploadPhotos";
 import { Submit } from "@/components/Submit";
@@ -12,6 +13,7 @@ import { thumbUrl } from "@/lib/server/views";
 export default async function Onboarding({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { businessId } = await requireUser();
   const [b, assets, lib] = await Promise.all([getBusiness(businessId), getAssets(businessId), getLibraryStatus(businessId)]);
+  const disabledCount = assets.filter((a) => a.disabled).length;
   return (
     <>
       <h1>Photo library</h1>
@@ -37,16 +39,20 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
 
       <UploadPhotos minShortSide={LIMITS.minPhotoShortSide} />
 
-      <h2>Your photos ({assets.length})</h2>
+      <h2>Your photos ({assets.length}{disabledCount ? `, ${disabledCount} disabled` : ""})</h2>
+      <BulkPhotoBar formId="bulk-photos" action={bulkAssetsAction} total={assets.length} />
       <div className="grid">
         {assets.map((a) => {
           const e = photoEligibility(a);
           return (
-            <div key={a.id} className="card" style={{ margin: 0 }}>
+            <div key={a.id} className={a.disabled ? "card photo-card is-disabled" : "card photo-card"} style={{ margin: 0 }}>
+              <label className="photo-select" title="Select this photo">
+                <input type="checkbox" name="ids" value={a.id} form="bulk-photos" aria-label={`Select ${a.subject || "photo"}`} />
+              </label>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={thumbUrl(a.thumb_path)} alt={a.subject} style={{ width: "100%", aspectRatio: "9/16", objectFit: "cover", borderRadius: 8 }} />
               <div className="small" style={{ marginTop: 6 }}>
-                <span className={e.eligible ? "badge good" : "badge bad"}>{e.eligible ? "Usable" : e.reason}</span>{" "}
+                <span className={e.eligible ? "badge good" : a.disabled ? "badge" : "badge bad"}>{e.eligible ? "Usable" : a.disabled ? "Disabled" : e.reason}</span>{" "}
                 {a.tag_status === "tagged" && <span className="badge">{a.area?.replace(/_/g, " ")}</span>}
                 <div className="muted">{a.subject} · {a.width}x{a.height} · {a.angle?.replace(/_/g, " ")}</div>
                 <div className="muted">Animation: {a.animation_suitability}{a.motion_tags.length ? ` · ${a.motion_tags.join(", ").replace(/_/g, " ")}` : ""}</div>

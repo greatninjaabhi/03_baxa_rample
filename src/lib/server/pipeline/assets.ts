@@ -114,3 +114,43 @@ export async function deleteAsset(businessId: string, assetId: string, actor: st
   await q("UPDATE assets SET deleted_at = now(), consent = false WHERE id = $1", [assetId]);
   await audit(actor, "asset.deleted", "asset", assetId);
 }
+
+export interface BulkResult {
+  done: number;
+  skipped: { id: string; reason: string }[];
+}
+
+async function ownedIds(businessId: string, ids: string[]): Promise<string[]> {
+  const unique = [...new Set(ids.map((x) => x.trim()).filter(Boolean))].slice(0, 500);
+  if (!unique.length) throw new UserError("Select at least one photo.");
+  const rows = await q<{ id: string }>("SELECT id FROM assets WHERE business_id = $1 AND deleted_at IS NULL AND id = ANY($2::text[])", [businessId, unique]);
+  return rows.map((r) => r.id);
+}
+
+/** Disables or re-enables many photos at once. A disabled photo is never used in new videos. */
+export async function setAssetsDisabled(businessId: string, ids: string[], actor: string, disabled: boolean): Promise<BulkResult> {
+  const owned = await ownedIds(businessId, ids);
+  const rows = await q("UPDATE assets SET disabled = $3 WHERE business_id = $1 AND id = ANY($2::text[]) AND disabled <> $3 RETURNING id", [businessId, owned, disabled]);
+  await audit(actor, disabled ? "assets.disabled" : "assets.enabled", "business", businessId, { ids: owned });
+  if (!disabled && rows.length) {
+    // Re-enabling photos can fix a run that was skipped for the photo library.
+    const { dueAgainIfOwnerFixable } = await import("./automation");
+    await dueAgainIfOwnerFixable(businessId);
+  }
+  return { done: rows.length, skipped: [] };
+}
+
+/** Deletes many photos; any photo in a video that is rendering or in review is skipped with the reason. */
+export async function deleteAssets(businessId: string, ids: string[], actor: string): Promise<BulkResult> {
+  const owned = await ownedIds(businessId, ids);
+  const result: BulkResult = { done: 0, skipped: [] };
+  for (const id of owned) {
+    try {
+      await deleteAsset(businessId, id, actor);
+      result.done++;
+    } catch (e) {
+      result.skipped.push({ id, reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return result;
+}

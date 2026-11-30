@@ -10,7 +10,7 @@ import { audit } from "@/lib/server/audit";
 import { json, newId, NotFoundError, q, UserError } from "@/lib/server/db";
 import { driveAndChain, driveNeeded, FUNCTION_BUDGET_MS } from "@/lib/server/drive";
 import { tick } from "@/lib/server/jobs";
-import { deleteAsset, tagAsset, updateAssetTags, uploadPhoto } from "@/lib/server/pipeline/assets";
+import { deleteAsset, deleteAssets, setAssetsDisabled, tagAsset, updateAssetTags, uploadPhoto } from "@/lib/server/pipeline/assets";
 import { recordExport } from "@/lib/server/pipeline/assemble";
 import { endSteer, pickConcept, setSteer, suggestIdeas, ConceptFailure } from "@/lib/server/pipeline/concepts";
 import { editCaption, submitFeedback, videoForOwner } from "@/lib/server/pipeline/feedback";
@@ -170,6 +170,26 @@ export async function retagAssetAction(f: FormData) {
     const rows = await q("SELECT 1 FROM assets WHERE id = $1 AND business_id = $2", [s(f, "id"), businessId]);
     if (!rows.length) throw new UserError("Photo not found.");
     await tagAsset(s(f, "id"));
+  });
+}
+
+/** Mass select in the photo library: disable, enable or delete the selected photos. */
+export async function bulkAssetsAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  await act("/onboarding", async () => {
+    const ids = f.getAll("ids").map(String);
+    const op = s(f, "op");
+    const n = (k: number) => `${k} photo${k === 1 ? "" : "s"}`;
+    if (op === "disable" || op === "enable") {
+      const r = await setAssetsDisabled(businessId, ids, user.id, op === "disable");
+      return withParam("/onboarding", "ok", `${n(r.done)} ${op === "disable" ? "disabled. They will not be used in new videos" : "enabled"}.`);
+    }
+    if (op === "delete") {
+      const r = await deleteAssets(businessId, ids, user.id);
+      if (r.skipped.length) return withParam("/onboarding", "warn", `${n(r.done)} deleted. ${n(r.skipped.length)} kept because they are in a video that is rendering or in review; try again when it finishes.`);
+      return withParam("/onboarding", "ok", `${n(r.done)} deleted.`);
+    }
+    throw new UserError("Choose Disable, Enable or Delete.");
   });
 }
 
