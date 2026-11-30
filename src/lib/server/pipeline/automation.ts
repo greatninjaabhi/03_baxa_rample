@@ -139,7 +139,9 @@ async function runStages(run: Run, b: Business, now: Date): Promise<Run> {
   if (test) await ensureTestConnection(businessId);
   const lib = await getLibraryStatus(businessId);
   const conn = await liveConnection(businessId);
-  const weekStart = new Date(now.getTime() - 7 * 86_400_000);
+  // A rolling week less 6 hours, so runs at the same weekly slot a few minutes apart never block each other.
+  const { WEEK_WINDOW_MS } = await import("./publish");
+  const weekStart = new Date(now.getTime() - WEEK_WINDOW_MS);
   const weekRuns = await q<{ created_at: Date }>(
     `SELECT created_at FROM automation_runs WHERE business_id = $1 AND id <> $2 AND created_at >= $3
        AND project_id IS NOT NULL AND COALESCE(outcome, '') NOT IN ('skipped', 'rejected', 'expired', 'cancelled', 'error') ORDER BY created_at`,
@@ -165,7 +167,7 @@ async function runStages(run: Run, b: Business, now: Date): Promise<Run> {
     // The first reason decides the category; limits wait until they clear.
     const first = elig.reasons[0];
     let clears: Date | null = null;
-    if (first.code === "weekly_cap" && weekRuns.length) clears = new Date(new Date(weekRuns[weekRuns.length - b.weekly_video_cap]?.created_at ?? weekRuns[0].created_at).getTime() + 7 * 86_400_000);
+    if (first.code === "weekly_cap" && weekRuns.length) clears = new Date(new Date(weekRuns[weekRuns.length - b.weekly_video_cap]?.created_at ?? weekRuns[0].created_at).getTime() + WEEK_WINDOW_MS);
     if (first.code === "min_gap" && lastPost) clears = new Date(new Date(lastPost.published_at).getTime() + LIMITS.minHoursBetweenAutoPosts * 3_600_000);
     return endWithoutVideo(run, first.code, elig.reasons.map((r) => r.message).join("; "), now, { limitClearsAt: clears });
   }

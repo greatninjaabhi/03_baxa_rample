@@ -1,0 +1,18 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`AM4-3 retry ladder > has one plain-words message per skip code (a new code cannot ship without one) 1`] = `
+{
+  "brief_facts": "not_fixable: No video this time: the idea stated a fact Rample could not verify, so it was dropped. It tries again automatically. [Check your profile -> /profile]",
+  "concept": "not_fixable: No video this time: Rample could not come up with a valid idea from your profile. It tries again automatically. [Add services or a promotion -> /profile]",
+  "connection": "owner_fixable: No video this week: reconnect Instagram so Rample can post. [Connect Instagram -> /marketing]",
+  "error": "not_fixable: No video this time: something went wrong while preparing it. Rample tries again automatically. [Open Marketing -> /marketing]",
+  "library": "owner_fixable: No video this week: add photos until you have at least 6 usable photos from 4 different areas. [Open the photo library -> /onboarding]",
+  "min_gap": "limit: No video yet: the last automatic post was less than 24 hours ago. Rample tries again once the gap clears. [Open Marketing -> /marketing]",
+  "no_consent": "owner_fixable: No video this week: confirm the consent box for your Automatic Mode setting. [Open Marketing -> /marketing]",
+  "not_opted_in": "advance: No video: Automatic Mode is off. [Turn it on -> /marketing]",
+  "paused": "advance: No video this time: Automatic Mode is paused. [Resume -> /marketing]",
+  "stuck": "not_fixable: No video this time: the run stopped before it finished. Rample tries again automatically. [Open Marketing -> /marketing]",
+  "validator": "not_fixable: No video this time: the storyboard did not pass validation. Rample tries again automatically. [Open Marketing -> /marketing]",
+  "weekly_cap": "limit: No video yet: your weekly video limit is reached. The next video is planned once it clears. [Change the limit -> /marketing]",
+}
+`;

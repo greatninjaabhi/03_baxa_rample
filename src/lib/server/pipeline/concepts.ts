@@ -195,7 +195,8 @@ async function conceptProblems(c: ConceptDraft, ctx: IdeationContext): Promise<s
   if (c.concept_type === "team_intro" && !primary?.consentTeam) problems.push("team_intro must open on an eligible team photo with consent");
   if (c.concept_type === "process" && !["workstation", "wash_station", "finished_work"].includes(primary?.area ?? "")) problems.push("process must open on a workstation, wash station or finished-work photo");
   if (c.concept_type === "location_spotlight" && !["storefront", "sign", "interior_wide"].includes(primary?.area ?? "")) problems.push("location_spotlight must open on a storefront, sign or wide interior photo");
-  const sources = await factSourcesFor(ctx.b.id, { today: todayIso(ctx.now), calendarDate: ctx.postDate });
+  // Promotions and calendar items are judged at the planned post date (AM4-15).
+  const sources = await factSourcesFor(ctx.b.id, { today: ctx.postDate, calendarDate: ctx.postDate });
   const facts = validateFacts([{ field: "goal", text: c.goal }, { field: "hook_idea", text: c.hook_idea }, { field: "rationale", text: c.rationale }], sources);
   if (!facts.ok) problems.push(describeUnsupported(facts.unsupported));
   if (ctx.enforceVariety) {
@@ -420,7 +421,8 @@ export async function conceptToBrief(c: ConceptRow, opts: { postAt?: Date | null
 /** AM4-14: the brief's facts are checked before the storyboard is drafted. Returns a description of the problems, or null. */
 export async function briefFactProblems(businessId: string, brief: Brief, at: Date): Promise<string | null> {
   const b = await getBusiness(businessId);
-  const sources = await factSourcesFor(businessId, { calendarDate: localDate(at, b.timezone || "America/Chicago") });
+  const postDate = localDate(at, b.timezone || "America/Chicago");
+  const sources = await factSourcesFor(businessId, { today: postDate, calendarDate: postDate });
   const r = validateFacts(
     [
       { field: "brief.goal", text: brief.goal },

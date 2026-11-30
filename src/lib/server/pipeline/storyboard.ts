@@ -132,7 +132,7 @@ async function factSourcesForProject(p: Pick<Project, "business_id" | "origin" |
   // Calendar items are sources inside their window, for the planned post date (AM4-15).
   const calendarDate = p.idea_context?.post_date ?? null;
   return p.origin === "auto"
-    ? factSourcesFor(p.business_id, { calendarDate })
+    ? factSourcesFor(p.business_id, { calendarDate, today: calendarDate ?? undefined })
     : factSourcesFor(p.business_id, { ownerPrompt: p.original_prompt, clarifyingAnswer: p.clarifying_answer, calendarDate });
 }
 
@@ -291,10 +291,11 @@ async function writeCaption(p: Project, brief: Brief, scenes: SceneDraft[], sour
     lastProblem = feedback.join("; ");
   }
   if (p.origin === "auto" && !/never wants/.test(lastProblem)) throw new ValidationFailure([`Caption failed the fact check twice: ${lastProblem}`]);
-  const plain = applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), ["#smallbusiness", "#shoplocal"], { ...prefs, banned: [] });
+  const safeTags = ["#smallbusiness", "#shoplocal"].filter((t) => !findBanned(t.slice(1), prefs.banned).length);
+  const plain = applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), safeTags, { ...prefs, banned: [] });
   // The fallback must also be clean; if the signature itself breaks a rule, drop it.
   const plainOk = validateFacts([{ field: "caption", text: plain.caption }], sources).ok && !findBanned(plain.caption, prefs.banned).length;
-  const fallback = plainOk ? plain : applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), ["#smallbusiness"], { ...prefs, signature: "", banned: [] });
+  const fallback = plainOk ? plain : applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), safeTags, { ...prefs, signature: "", banned: [] });
   return { caption: fallback, warning: "The suggested caption broke one of your caption rules, so a plain caption was used. Edit it before posting." };
 }
 

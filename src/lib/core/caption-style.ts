@@ -215,17 +215,24 @@ export interface FittedText {
  * The words are never changed by styling.
  */
 export function fitText(text: string, role: TextRole, style: CaptionStyle, brandColor: string | null): FittedText {
+  const measure = (box: TextBox): FittedText => {
+    const lines = wrapText(text, charsPerLine(box));
+    // Keep the block inside the safe area: move it up if its bottom would cross the limit.
+    const h = blockHeight(box, lines.length) / FRAME.height;
+    const placed = box.yFrac + h > box.maxYFrac ? { ...box, yFrac: Math.max(REELS_SAFE.top, box.maxYFrac - h) } : box;
+    const fits = lines.length <= placed.maxLines && placed.yFrac + h <= placed.maxYFrac + 1e-9;
+    return { box: placed, lines, overflow: !fits };
+  };
   const startIdx = SIZE_STEPS.indexOf(style.size);
   let last: FittedText | null = null;
   for (let i = startIdx; i >= 0; i--) {
-    const box = textBox(role, style, brandColor, SIZE_STEPS[i]);
-    const lines = wrapText(text, charsPerLine(box));
-    const bottom = box.yFrac + blockHeight(box, lines.length) / FRAME.height;
-    const fits = lines.length <= box.maxLines && bottom <= box.maxYFrac + 1e-9;
-    last = { box, lines, overflow: !fits };
-    if (fits) return last;
-    if (box.preset === "classic") break; // classic has one fixed size per role
+    last = measure(textBox(role, style, brandColor, SIZE_STEPS[i]));
+    if (!last.overflow) return last;
+    if (last.box.preset === "classic") return last; // classic has one fixed size per role
   }
+  // Below the smallest step, shrink in 4 px steps (never below 34 px) rather than exceed 3 lines.
+  const base = textBox(role, style, brandColor, "small");
+  for (let size = base.fontSize - 4; size >= 34 && last!.overflow; size -= 4) last = measure({ ...base, fontSize: size, lineSpacing: Math.round(size * 0.22) });
   return last!;
 }
 

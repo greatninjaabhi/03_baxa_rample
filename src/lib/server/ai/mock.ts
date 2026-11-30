@@ -129,7 +129,8 @@ export const mockHooks: {
   visualQa: ((scenes: QaSceneInput[]) => Promise<VisualQa> | VisualQa) | null;
   tieBreak: ((input: Parameters<Ai["tieBreak"]>[0]) => Promise<TieBreak> | TieBreak) | null;
   caption: ((input: Parameters<Ai["caption"]>[0]) => Promise<{ caption: string; hashtags: string[] }> | { caption: string; hashtags: string[] }) | null;
-} = { visualQa: null, tieBreak: null, caption: null };
+  concepts: ((input: Parameters<Ai["concepts"]>[0]) => Promise<ConceptDraft[]> | ConceptDraft[]) | null;
+} = { visualQa: null, tieBreak: null, caption: null, concepts: null };
 
 export const mockAi: Ai = {
   async tagPhoto({ filename }): Promise<PhotoTags> {
@@ -205,7 +206,9 @@ export const mockAi: Ai = {
       }),
     };
   },
-  async concepts({ count, business, assets, history, steer, assetUsage, allowedTypes, calendar, recentTypes, postDate }) {
+  async concepts(input) {
+    if (mockHooks.concepts) return mockHooks.concepts(input);
+    const { count, business, assets, history, steer, assetUsage, allowedTypes, calendar, recentTypes, postDate } = input;
     const recentPrimaries = new Set(history.slice(0, 3).map((h) => h.primary_asset_id));
     const recentHooks = new Set(history.map((h) => normalizeHook(h.hook)));
     // Prefer types not used recently (rotation), then the rest.

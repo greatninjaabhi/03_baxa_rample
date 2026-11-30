@@ -32,7 +32,7 @@ export function normalizeCaptionPrefs(raw: unknown): CaptionPrefs {
     emoji: EMOJI_LEVELS.includes(r.emoji as EmojiLevel) ? (r.emoji as EmojiLevel) : "few",
     tone: String(r.tone ?? "").slice(0, 80),
     signature: String(r.signature ?? "").trim().slice(0, 120),
-    always_hashtags: [...new Set(list(r.always_hashtags).map(normalizeHashtag).filter((x): x is string => Boolean(x)))].slice(0, LIMITS.maxAlwaysHashtags),
+    always_hashtags: [...new Set(list(r.always_hashtags).flatMap((x) => x.split(/\s+/)).map(normalizeHashtag).filter((x): x is string => Boolean(x)))].slice(0, LIMITS.maxAlwaysHashtags),
     banned: list(r.banned).map((x) => x.slice(0, 60)).slice(0, 30),
   };
 }
