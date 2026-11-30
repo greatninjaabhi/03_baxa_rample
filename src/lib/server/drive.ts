@@ -50,7 +50,8 @@ export async function driveAndChain(projectId: string, hop: number, deadline: nu
   try {
     const busy = await driveProject(projectId, deadline);
     if (!busy || hop + 1 >= MAX_HOPS) return;
-    const base = process.env.APP_URL?.replace(/\/$/, "");
+    const { config } = await import("./config");
+    const base = config.appUrl.startsWith("http://localhost") ? null : config.appUrl;
     const secret = process.env.CRON_SECRET;
     if (!base || !secret) {
       console.warn("[drive] APP_URL or CRON_SECRET not set; the scheduled tick will finish this project");

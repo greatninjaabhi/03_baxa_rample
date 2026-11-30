@@ -13,10 +13,20 @@ export function projectUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, "").replace(/\/(rest|storage|auth)\/v1$/, "");
 }
 
-const supabase = () =>
-  process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
-    ? { url: projectUrl(process.env.SUPABASE_URL), key: process.env.SUPABASE_SERVICE_ROLE_KEY.trim(), bucket: (process.env.SUPABASE_BUCKET ?? "rample-media").trim() }
+/** SUPABASE_URL, else derived from a Supabase DATABASE_URL (pooler user "postgres.<ref>" or host "db.<ref>.supabase.co"). */
+export function supabaseProjectUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.SUPABASE_URL?.trim()) return projectUrl(env.SUPABASE_URL);
+  const db = env.DATABASE_URL ?? "";
+  const ref = db.match(/\/\/postgres\.([a-z0-9]{20})[:@]/)?.[1] ?? db.match(/@db\.([a-z0-9]{20})\.supabase\.co/)?.[1];
+  return ref ? `https://${ref}.supabase.co` : null;
+}
+
+const supabase = () => {
+  const url = supabaseProjectUrl();
+  return url && process.env.SUPABASE_SERVICE_ROLE_KEY
+    ? { url, key: process.env.SUPABASE_SERVICE_ROLE_KEY.trim(), bucket: (process.env.SUPABASE_BUCKET || "rample-media").trim() }
     : null;
+};
 
 function safeRel(p: string): string {
   const norm = path.posix.normalize(p).replace(/^\/+/, "");

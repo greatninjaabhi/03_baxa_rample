@@ -6,7 +6,8 @@ import path from "node:path";
 
 export const config = {
   get appUrl() {
-    return (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+    const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    return (process.env.APP_URL || (vercel ? `https://${vercel}` : "http://localhost:3000")).replace(/\/$/, "");
   },
   /** live: call Claude. mock: deterministic local generator (no key needed). */
   get aiMode(): "live" | "mock" {
@@ -48,6 +49,7 @@ export const config = {
     return process.env.PRE_PRODUCTION !== "false";
   },
   get workerInProcess() {
-    return process.env.RUN_WORKER_IN_PROCESS !== "false";
+    if (process.env.RUN_WORKER_IN_PROCESS) return process.env.RUN_WORKER_IN_PROCESS !== "false";
+    return !process.env.VERCEL;
   },
 };

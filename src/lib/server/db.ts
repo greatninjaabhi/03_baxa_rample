@@ -98,6 +98,9 @@ const g = globalThis as unknown as { __rampleDb?: Promise<Db> };
 export function getDb(): Promise<Db> {
   if (!g.__rampleDb) {
     g.__rampleDb = (async () => {
+      if (!process.env.DATABASE_URL && process.env.VERCEL) {
+        throw new Error("DATABASE_URL is not set in Vercel. Add the Supabase Transaction pooler connection string (Project Settings > Environment Variables), then redeploy.");
+      }
       const db = process.env.DATABASE_URL
         ? await createPg(process.env.DATABASE_URL)
         : await createPglite(process.env.PGLITE_DIR ?? path.join(process.cwd(), "data", "pglite"));

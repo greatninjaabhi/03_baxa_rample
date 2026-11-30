@@ -368,3 +368,26 @@ describe("AM4-8 visual QA rules", () => {
     expect(videoVerdict([]).verdict).toBe("borderline");
   });
 });
+
+describe("Vercel defaults", () => {
+  it("derives the Supabase URL from a pooler or direct DATABASE_URL, and the app URL from Vercel", async () => {
+    const { supabaseProjectUrl } = await import("@/lib/server/storage");
+    const ref = "szrljexchtrggcxpgzem";
+    expect(supabaseProjectUrl({ DATABASE_URL: `postgresql://postgres.${ref}:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres` } as NodeJS.ProcessEnv)).toBe(`https://${ref}.supabase.co`);
+    expect(supabaseProjectUrl({ DATABASE_URL: `postgresql://postgres:pw@db.${ref}.supabase.co:5432/postgres` } as NodeJS.ProcessEnv)).toBe(`https://${ref}.supabase.co`);
+    expect(supabaseProjectUrl({ SUPABASE_URL: "https://abc.supabase.co/rest/v1/", DATABASE_URL: "" } as NodeJS.ProcessEnv)).toBe("https://abc.supabase.co");
+    expect(supabaseProjectUrl({ DATABASE_URL: "postgresql://u:p@localhost/db" } as NodeJS.ProcessEnv)).toBeNull();
+    const { config } = await import("@/lib/server/config");
+    const saved = { ...process.env };
+    try {
+      delete process.env.APP_URL;
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = "03-baxa-rample.vercel.app";
+      process.env.VERCEL = "1";
+      delete process.env.RUN_WORKER_IN_PROCESS;
+      expect(config.appUrl).toBe("https://03-baxa-rample.vercel.app");
+      expect(config.workerInProcess).toBe(false);
+    } finally {
+      process.env = saved;
+    }
+  });
+});
