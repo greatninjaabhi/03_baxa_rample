@@ -4,7 +4,9 @@
 import { audit } from "./audit";
 import { getDb } from "./db";
 import { advanceVersions } from "./pipeline/assemble";
-import { expireAwaiting, schedulerTick } from "./pipeline/automation";
+import { expireAwaiting, expirePlans, schedulerTick, sweepStuckRuns } from "./pipeline/automation";
+import { deliverNotifications, sendExpiryReminders } from "./pipeline/notify";
+import { runVisualQaStep } from "./pipeline/qa";
 import { processPublishJobs } from "./pipeline/publish";
 import { pollSubmittedJobs, processQueuedJobs } from "./pipeline/render";
 import { checkConnections } from "./pipeline/social";
@@ -12,7 +14,10 @@ import { checkConnections } from "./pipeline/social";
 const g = globalThis as unknown as { __rampleTick?: Promise<TickResult> | null; __rampleLoop?: NodeJS.Timeout };
 
 export interface TickResult {
+  swept: number;
   scheduled: number;
+  checked: number;
+  emailed: number;
   submitted: number;
   polled: number;
   advanced: number;
@@ -34,14 +39,23 @@ export async function tick(now = new Date()): Promise<TickResult> {
   if (g.__rampleTick) return g.__rampleTick; // one tick at a time per process
   g.__rampleTick = (async () => {
     await getDb();
+    // AM4-3: recover runs stuck in "running" before the scheduler looks for due businesses.
+    const swept = await step("sweeper", () => sweepStuckRuns(now), 0);
     const scheduled = await step("scheduler", () => schedulerTick(now), 0);
     const submitted = await step("render.submit", () => processQueuedJobs(now), 0);
     const polled = await step("render.poll", () => pollSubmittedJobs(now), 0);
-    const advanced = await step("assembly", () => advanceVersions(), 0);
+    let advanced = await step("assembly", () => advanceVersions(now), 0);
+    // AM4-8: the visual check is its own step, then assembly picks up the checked versions.
+    const checked = await step("visual_qa", () => runVisualQaStep(), 0);
+    if (checked) advanced += await step("assembly", () => advanceVersions(now), 0);
     const published = await step("publish", () => processPublishJobs(now), 0);
     const expired = await step("expire", () => expireAwaiting(now), 0);
+    await step("plans", () => expirePlans(now), 0);
+    await step("reminders", () => sendExpiryReminders(now), 0);
     await step("connections", () => checkConnections(), undefined);
-    return { scheduled, submitted, polled, advanced, published, expired };
+    // AM4-10: email delivery never breaks the tick.
+    const emailed = await step("email", () => deliverNotifications(now), 0);
+    return { swept, scheduled, checked, emailed, submitted, polled, advanced, published, expired };
   })();
   try {
     return await g.__rampleTick;

@@ -1,4 +1,5 @@
 // Shared data access helpers.
+import { activeCalendarItems, calendarFactTexts, type CalendarCandidate, type OwnerCalendarItem } from "../core/calendar";
 import { buildFactSources, isPromotionValid, type FactSources, type ProfileLike, type PromotionLike } from "../core/facts";
 import { photoEligibility, libraryStatus, type AssetLike } from "../core/automation-rules";
 import type { RegistryModel } from "../core/router-rules";
@@ -21,6 +22,21 @@ export interface Business extends ProfileLike {
   auto_consent_at: Date | null;
   settings_version: number;
   next_run_at: Date | null;
+  // v4
+  timezone: string;
+  post_slots: unknown;
+  plan_approval_required: boolean;
+  notify_prefs: { approvals?: boolean; problems?: boolean; posted?: boolean };
+  notify_email: string;
+  hours: string;
+  caption_style: unknown;
+  caption_prefs: unknown;
+  voice: unknown;
+  phone: string;
+  cta_text: string;
+  retry_kind: string | null;
+  retry_count: number;
+  qa_manual: boolean;
 }
 
 export interface Asset extends AssetLike {
@@ -129,14 +145,34 @@ export async function activeSteer(businessId: string, today = todayIso()): Promi
   return s.start_date <= today ? s : null;
 }
 
-export async function factSourcesFor(businessId: string, opts: { ownerPrompt?: string | null; clarifyingAnswer?: string | null; today?: string } = {}): Promise<FactSources> {
+export async function getOwnerCalendar(businessId: string): Promise<OwnerCalendarItem[]> {
+  return q<OwnerCalendarItem>("SELECT * FROM calendar_items WHERE business_id = $1 ORDER BY start_date", [businessId]);
+}
+
+export async function mutedBuiltins(businessId: string): Promise<string[]> {
+  return (await q<{ builtin_id: string }>("SELECT builtin_id FROM calendar_mutes WHERE business_id = $1", [businessId])).map((r) => r.builtin_id);
+}
+
+/** Calendar items inside their window for a post on `postDate` (AM4-15). */
+export async function calendarFor(businessId: string, postDate: string): Promise<CalendarCandidate[]> {
+  const b = await getBusiness(businessId);
+  return activeCalendarItems({ businessType: b.business_type, mutedBuiltinIds: await mutedBuiltins(businessId), ownerItems: await getOwnerCalendar(businessId), postDate });
+}
+
+export async function factSourcesFor(
+  businessId: string,
+  opts: { ownerPrompt?: string | null; clarifyingAnswer?: string | null; today?: string; calendarDate?: string | null } = {},
+): Promise<FactSources> {
   const today = opts.today ?? todayIso();
+  // Calendar items are a fact source, the same way promotions are, inside their window.
+  const calendar = calendarFactTexts(await calendarFor(businessId, opts.calendarDate ?? today));
   return buildFactSources({
     profile: await getBusiness(businessId),
     promotions: await getPromotions(businessId),
     today,
     ownerPrompt: opts.ownerPrompt,
     clarifyingAnswer: opts.clarifyingAnswer,
+    calendar,
   });
 }
 

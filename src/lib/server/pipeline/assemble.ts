@@ -1,14 +1,23 @@
-// Assembly orchestration and delivery (FR-23, FR-24, FR-29, FR-32, FR-31.18, FR-31.22).
+// Assembly orchestration and delivery (v3 FR-23, FR-24, FR-29, FR-32, FR-31.18, FR-31.22;
+// v4 AM4-1, AM4-6, AM4-7, AM4-8, AM4-11, AM4-13).
 import fs from "node:fs";
 import path from "node:path";
-import { technicalCheck } from "../../core/automation-rules";
+import { postingDecision, technicalCheck } from "../../core/automation-rules";
+import { normalizeCaptionStyle, type CaptionStyle } from "../../core/caption-style";
+import { type DetailSources } from "../../core/details";
+import { isPromotionValid } from "../../core/facts";
+import { postTiming, fmtInZone } from "../../core/schedule";
+import { planTexts } from "../../core/text-plan";
 import { LIMITS } from "../../core/vocab";
 import { audit, logCheck, notify } from "../audit";
-import { json, maybe, newId, one, q } from "../db";
-import { assembleWithFfmpeg, assembleWithShotstack, shotstackStatus, synthesizeVoiceover, type AssemblyScene } from "../media/assembly";
+import { json, maybe, newId, one, q, todayIso, UserError } from "../db";
+import { assembleWithFfmpeg, assembleWithShotstack, shotstackStatus, type AssemblyScene } from "../media/assembly";
 import { posterFrame, probe, tmpDir } from "../media/ffmpeg";
-import { getBusiness } from "../repo";
+import { getBusiness, getPromotions, type Business } from "../repo";
 import { createPublicLink, localPath, putLocalFile } from "../storage";
+import { ensureSceneVoice, quotaProblem, videoVoiceStatus, type VoiceStatus } from "../voice";
+import { elevenLabsConfigured } from "../voice/elevenlabs";
+import { normalizeVoice } from "../voice/settings";
 import { getScenes, type Project, type SceneRow, type Version } from "./storyboard";
 
 export interface FinalVideo {
@@ -28,11 +37,21 @@ export interface FinalVideo {
   hashtags: string[];
   export_count: number;
   review_status: "none" | "pending" | "approved" | "sent_back" | "rejected";
-  publish_state: "not_posted" | "awaiting_approval" | "approved" | "rejected" | "expired" | "posted";
+  publish_state: "not_posted" | "awaiting_approval" | "approved" | "rejected" | "expired" | "posted" | "held";
   held_reason: string | null;
   expires_at: Date | null;
   approved_by: string | null;
   created_at: Date;
+  // v4
+  voice_status: VoiceStatus | null;
+  voice_detail: string | null;
+  voice_confirmed_by: string | null;
+  text_mode_used: string | null;
+  caption_style_used: CaptionStyle | null;
+  qa_verdict: "pass" | "borderline" | "fail" | "error" | "skipped" | null;
+  qa_detail: string | null;
+  revision: number;
+  reminder_sent_at: Date | null;
 }
 
 async function lockProject(projectId: string): Promise<boolean> {
@@ -44,19 +63,31 @@ async function unlockProject(projectId: string) {
   await q("UPDATE projects SET lock_until = NULL WHERE id = $1", [projectId]);
 }
 
-/** Moves rendering versions forward: to assembly when every scene is ready, to a person when one is stuck. */
-export async function advanceVersions(): Promise<number> {
-  const versions = await q<Version & { origin: string; business_id: string }>(
-    `SELECT v.*, p.origin, p.business_id FROM storyboard_versions v JOIN projects p ON p.id = v.project_id
-     WHERE v.state = 'rendering' AND p.deleted_at IS NULL ORDER BY v.created_at LIMIT 20`,
+/** AM4-8: every automatic video, and (as a warning, Q9) manual videos when the owner keeps it on. */
+export function needsVisualQa(p: Pick<Project, "origin">, b: Pick<Business, "qa_manual">): boolean {
+  if (process.env.VISUAL_QA === "off") return false;
+  return p.origin === "auto" || b.qa_manual;
+}
+
+/** Moves rendering versions forward: to the visual check, to assembly, or to a person when a scene is stuck. */
+export async function advanceVersions(now = new Date()): Promise<number> {
+  const versions = await q<Version & { origin: string; business_id: string; project_status: string; run_outcome: string | null }>(
+    `SELECT v.*, p.origin, p.business_id, p.status AS project_status, r.outcome AS run_outcome FROM storyboard_versions v JOIN projects p ON p.id = v.project_id
+     LEFT JOIN automation_runs r ON r.id = p.run_id
+     WHERE v.state = 'rendering' AND p.deleted_at IS NULL AND p.status <> 'qa' ORDER BY v.created_at LIMIT 20`,
   );
   let n = 0;
   for (const v of versions) {
     const scenes = await getScenes(v.id);
-    const animated = scenes; // every scene is an AI clip
-    const inFlight = animated.some((s) => s.render_status === "queued" || s.render_status === "rendering" || s.render_status === "pending");
-    const stuck = animated.filter((s) => s.render_status === "needs_review" || s.render_status === "failed");
+    const inFlight = scenes.some((s) => s.render_status === "queued" || s.render_status === "rendering" || s.render_status === "pending");
+    const stuck = scenes.filter((s) => s.render_status === "needs_review" || s.render_status === "failed");
     if (inFlight) continue;
+    if (stuck.length && v.run_outcome === "cancelled") {
+      // AM4-1: Off cancelled the queued jobs; this video is stopped, not a Review-tab problem.
+      await q("UPDATE storyboard_versions SET state = 'failed', failure_reason = 'Automatic Mode was turned off' WHERE id = $1", [v.id]);
+      await q("UPDATE projects SET status = 'failed', failure_reason = 'Automatic Mode was turned off before this video finished', updated_at = now() WHERE id = $1", [v.project_id]);
+      continue;
+    }
     if (stuck.length) {
       await q("UPDATE storyboard_versions SET state = 'in_review' WHERE id = $1 AND state = 'rendering'", [v.id]);
       await q("UPDATE projects SET status = 'needs_review', updated_at = now() WHERE id = $1", [v.project_id]);
@@ -64,9 +95,16 @@ export async function advanceVersions(): Promise<number> {
       n++;
       continue;
     }
+    const b = await getBusiness(v.business_id);
+    if (!v.qa_verdict && needsVisualQa({ origin: v.origin as Project["origin"] }, b)) {
+      // Q4: the visual check is its own job step, so a slow call cannot block other videos.
+      await q("UPDATE projects SET status = 'qa', updated_at = now() WHERE id = $1", [v.project_id]);
+      n++;
+      continue;
+    }
     if (!(await lockProject(v.project_id))) continue;
     try {
-      await assembleVersion(v.id);
+      await assembleVersion(v.id, 1, { now });
       n++;
     } finally {
       await unlockProject(v.project_id);
@@ -84,63 +122,91 @@ export async function advanceVersions(): Promise<number> {
   return n;
 }
 
-async function ensureVoiceover(scene: SceneRow, businessId: string): Promise<string | null> {
-  if (!scene.voiceover.trim()) return null;
-  if (scene.voiceover_path) return localPath(scene.voiceover_path).catch(() => null);
-  const dir = tmpDir("rample-vo-");
-  try {
-    const f = path.join(dir, "vo.wav");
-    await synthesizeVoiceover(scene.voiceover, f);
-    const stored = await putLocalFile(`businesses/${businessId}/voiceover/${scene.id}.wav`, f);
-    await q("UPDATE scenes SET voiceover_path = $2 WHERE id = $1", [scene.id, stored]);
-    return localPath(stored);
-  } catch (e) {
-    await audit("assembly", "voiceover.failed", "scene", scene.id, { error: String(e) });
-    return null;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+/** The sources the on-screen details come from (AM4-11, AM4-14). */
+export async function detailSourcesFor(p: Project, b: Business): Promise<DetailSources> {
+  const brief = p.improved_brief;
+  const promos = (await getPromotions(b.id)).filter((x) => isPromotionValid(x, todayIso()));
+  const promoRef = brief?.typed_facts?.find((f) => f.ref.startsWith("promotion:"))?.ref.slice("promotion:".length);
+  const promo = (promoRef && promos.find((x) => x.id === promoRef)) || (brief?.offer ? promos.find((x) => x.offer_text === brief.offer) : undefined);
+  // Manual Mode may state the owner's own offer (it passed the fact validator with the owner's words).
+  const offer = promo ? { text: promo.offer_text, price: promo.price } : brief?.offer && p.origin !== "auto" ? { text: brief.offer, price: "" } : null;
+  return {
+    offer,
+    services: b.services,
+    address: b.address,
+    hours: b.hours,
+    promotionDays: promo?.valid_days ?? [],
+    cta: brief?.call_to_action ?? "",
+  };
 }
 
-/** Fetches every scene's clip, photo and voiceover at once (network-bound), rather than one scene after another. */
-async function assemblyScenes(scenes: SceneRow[], businessId: string): Promise<AssemblyScene[]> {
-  return Promise.all(
-    scenes.map(async (s) => {
-      const asset = await one<{ crop_path: string }>("SELECT crop_path FROM assets WHERE id = $1", [s.background_asset_id]);
-      const [clipFile, photoFile, voiceoverFile] = await Promise.all([
-        s.clip_path ? localPath(s.clip_path) : Promise.resolve(null),
-        localPath(asset.crop_path),
-        ensureVoiceover(s, businessId),
-      ]);
-      return {
-        order: s.scene_order,
-        durationS: Number(s.duration_s),
-        treatment: s.treatment,
-        clipFile,
-        photoFile,
-        onScreenText: s.on_screen_text,
-        voiceover: s.voiceover,
-        voiceoverFile,
-      };
+interface VoicedScene {
+  scene: SceneRow;
+  status: VoiceStatus;
+  file: string | null;
+  error: string | null;
+}
+
+/** AM4-6, AM4-13: every scene's voiceover through the voice service; failures are recorded, never swallowed. */
+async function voiceScenes(scenes: SceneRow[], p: Project, b: Business): Promise<{ voiced: VoicedScene[]; status: VoiceStatus; detail: string | null }> {
+  const voice = normalizeVoice(b.voice);
+  const quota = await quotaProblem(scenes.filter((s) => !s.voiceover_hash).map((s) => s.voiceover));
+  const voiced = await Promise.all(
+    scenes.map(async (s): Promise<VoicedScene> => {
+      if (quota && s.voiceover.trim()) {
+        await q("UPDATE scenes SET voice_status = 'failed', voice_error = $2 WHERE id = $1", [s.id, quota]);
+        return { scene: s, status: "failed", file: null, error: quota };
+      }
+      const r = await ensureSceneVoice(s, { businessId: b.id, projectId: p.id, voice });
+      return { scene: s, status: r.status, file: r.localFile, error: r.error };
     }),
   );
+  const status = videoVoiceStatus(voiced.map((v) => v.status));
+  const problems = voiced.filter((v) => v.error).map((v) => `scene ${v.scene.scene_order}: ${v.error}`);
+  return { voiced, status, detail: problems.length ? problems.join("; ").slice(0, 1000) : null };
 }
 
-export async function assembleVersion(versionId: string, attempt = 1): Promise<FinalVideo> {
+export async function assembleVersion(versionId: string, attempt = 1, opts: { style?: CaptionStyle; now?: Date; reason?: string } = {}): Promise<FinalVideo> {
+  const now = opts.now ?? new Date();
   const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [versionId]);
   const p = await one<Project>("SELECT * FROM projects WHERE id = $1", [v.project_id]);
   const b = await getBusiness(p.business_id);
   const scenes = await getScenes(versionId);
   const planned = scenes.reduce((s, x) => s + Number(x.duration_s), 0);
+  // The business text mode and style apply to every video, automatic ones included; a restyle overrides them.
+  const style = opts.style ?? normalizeCaptionStyle(b.caption_style);
   await q("UPDATE projects SET status = 'assembling', updated_at = now() WHERE id = $1", [p.id]);
+  // revision counts owner changes (restyle, retry voiceover); a technical-check reassembly keeps it.
+  const prev = await one<{ n: number }>("SELECT COALESCE(MAX(revision), 0)::int AS n FROM final_videos WHERE project_id = $1", [p.id]);
+  const revision = opts.reason ? Number(prev.n) + 1 : Math.max(1, Number(prev.n));
   const fvId = newId("fv_");
   await q(
-    `INSERT INTO final_videos (id, project_id, storyboard_version_id, planned_duration_s, assembly_attempt, assembly_status, caption, hashtags)
-     VALUES ($1,$2,$3,$4,$5,'running',$6,$7)`,
-    [fvId, p.id, versionId, planned, attempt, v.caption, json(v.hashtags)],
+    `INSERT INTO final_videos (id, project_id, storyboard_version_id, planned_duration_s, assembly_attempt, assembly_status, caption, hashtags, text_mode_used, caption_style_used, qa_verdict, qa_detail, revision)
+     VALUES ($1,$2,$3,$4,$5,'running',$6,$7,$8,$9,$10,$11,$12)`,
+    [fvId, p.id, versionId, planned, attempt, v.caption, json(v.hashtags), style.text_mode, json(style), v.qa_verdict ?? "skipped", v.qa_detail, revision],
   );
-  const aScenes = await assemblyScenes(scenes, p.business_id);
+  const { voiced, status: voiceStatus, detail: voiceDetail } = await voiceScenes(scenes, p, b);
+  await q("UPDATE final_videos SET voice_status = $2, voice_detail = $3 WHERE id = $1", [fvId, voiceStatus, voiceDetail]);
+  const brand = b.brand_colors[0] ?? null;
+  const texts = planTexts(scenes.map((s) => ({ ...s, duration_s: Number(s.duration_s) })), style, brand, await detailSourcesFor(p, b));
+  const aScenes: AssemblyScene[] = await Promise.all(
+    scenes.map(async (s) => {
+      const asset = await one<{ crop_path: string }>("SELECT crop_path FROM assets WHERE id = $1", [s.background_asset_id]);
+      return {
+        order: s.scene_order,
+        durationS: Number(s.duration_s),
+        treatment: s.treatment,
+        clipFile: s.clip_path ? await localPath(s.clip_path) : null,
+        photoFile: await localPath(asset.crop_path),
+        texts: texts.get(s.scene_order) ?? [],
+        onScreenText: s.on_screen_text,
+        voiceover: s.voiceover,
+        voiceoverFile: voiced.find((x) => x.scene.id === s.id)?.file ?? null,
+      };
+    }),
+  );
   const logo = b.logo_path ? await localPath(b.logo_path).catch(() => null) : null;
+  const voiceCheck = { scenesWithText: scenes.filter((s) => s.voiceover.trim()).length, scenesWithAudio: aScenes.filter((s) => s.voiceover.trim() && s.voiceoverFile).length };
 
   if (process.env.SHOTSTACK_API_KEY) {
     try {
@@ -148,11 +214,13 @@ export async function assembleVersion(versionId: string, attempt = 1): Promise<F
       for (const s of aScenes) {
         const sc = scenes.find((x) => x.scene_order === s.order)!;
         const asset = await one<{ crop_path: string }>("SELECT crop_path FROM assets WHERE id = $1", [sc.background_asset_id]);
+        const vo = await maybe<{ voiceover_path: string | null }>("SELECT voiceover_path FROM scenes WHERE id = $1", [sc.id]);
+        // Public links outlive the Shotstack render (6 hours).
         withUrls.push({
           ...s,
           clipUrl: sc.clip_path ? (await createPublicLink(sc.clip_path, 6 * 3600)).url : null,
           photoUrl: (await createPublicLink(asset.crop_path, 6 * 3600)).url,
-          voiceoverUrl: sc.voiceover_path ? (await createPublicLink(sc.voiceover_path, 6 * 3600)).url : null,
+          voiceoverUrl: s.voiceoverFile && vo?.voiceover_path ? (await createPublicLink(vo.voiceover_path, 6 * 3600)).url : null,
         });
       }
       const { renderId } = await assembleWithShotstack({
@@ -160,7 +228,7 @@ export async function assembleVersion(versionId: string, attempt = 1): Promise<F
         logoUrl: b.logo_path ? (await createPublicLink(b.logo_path, 6 * 3600)).url : null,
         musicUrl: (process.env.MUSIC_URL ?? process.env.MUSIC_TRACKS ?? "").split(",")[0]?.trim() || null,
       });
-      await q("UPDATE final_videos SET assembly_id = $2 WHERE id = $1", [fvId, renderId]);
+      await q("UPDATE final_videos SET assembly_id = $2, technical_check_detail = $3 WHERE id = $1", [fvId, renderId, json({ voice: voiceCheck })]);
       return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
     } catch (e) {
       await audit("assembly", "shotstack.failed_using_ffmpeg", "final_video", fvId, { error: String(e) });
@@ -171,8 +239,8 @@ export async function assembleVersion(versionId: string, attempt = 1): Promise<F
   let check: { passed: boolean; failures: string[] };
   try {
     const out = path.join(dir, "final.mp4");
-    await assembleWithFfmpeg({ scenes: aScenes, logoFile: logo, musicMood: v.music_mood, brandColor: b.brand_colors[0] ?? null, outFile: out });
-    check = await storeAndProbe(fvId, out, dir, p, planned);
+    await assembleWithFfmpeg({ scenes: aScenes, logoFile: logo, musicMood: v.music_mood, outFile: out });
+    check = await storeAndProbe(fvId, out, dir, p, planned, voiceCheck);
   } catch (e) {
     const failure = `assembly error: ${String(e).slice(0, 300)}`;
     await q("UPDATE final_videos SET assembly_status = 'failed', technical_check_detail = $2 WHERE id = $1", [fvId, json({ failures: [failure] })]);
@@ -180,17 +248,18 @@ export async function assembleVersion(versionId: string, attempt = 1): Promise<F
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  return afterTechnicalCheck(fvId, check, attempt);
+  return afterTechnicalCheck(fvId, check, attempt, now);
 }
 
-async function storeAndProbe(fvId: string, file: string, dir: string, p: Project, planned: number): Promise<{ passed: boolean; failures: string[] }> {
+async function storeAndProbe(fvId: string, file: string, dir: string, p: Project, planned: number, voice: { scenesWithText: number; scenesWithAudio: number }): Promise<{ passed: boolean; failures: string[] }> {
   const stored = await putLocalFile(`businesses/${p.business_id}/videos/${fvId}.mp4`, file);
   const poster = path.join(dir, `${fvId}.jpg`);
   await posterFrame(file, poster).catch(() => undefined);
   const posterStored = fs.existsSync(poster) ? await putLocalFile(`businesses/${p.business_id}/videos/${fvId}.jpg`, poster) : null;
   const pr = await probe(file);
   await q("UPDATE final_videos SET file_path = $2, poster_path = $3, duration_s = $4, assembly_status = 'done' WHERE id = $1", [fvId, stored, posterStored, pr.durationS]);
-  return technicalCheck(pr, planned);
+  // AM4-6: the check fails when any scene with voiceover text has no voiceover audio.
+  return technicalCheck(pr, planned, 0.5, voice);
 }
 
 async function pollShotstack(fv: FinalVideo) {
@@ -209,7 +278,8 @@ async function pollShotstack(fv: FinalVideo) {
     if (!res.ok) throw new Error(`download failed: ${res.status}`);
     const f = path.join(dir, "final.mp4");
     fs.writeFileSync(f, Buffer.from(await res.arrayBuffer()));
-    check = await storeAndProbe(fv.id, f, dir, p, Number(fv.planned_duration_s));
+    const voice = (fv.technical_check_detail as { voice?: { scenesWithText: number; scenesWithAudio: number } }).voice;
+    check = await storeAndProbe(fv.id, f, dir, p, Number(fv.planned_duration_s), voice ?? { scenesWithText: 0, scenesWithAudio: 0 });
   } catch (e) {
     await q("UPDATE final_videos SET assembly_status = 'failed' WHERE id = $1", [fv.id]);
     check = { passed: false, failures: [`Shotstack output: ${String(e).slice(0, 200)}`] };
@@ -219,18 +289,24 @@ async function pollShotstack(fv: FinalVideo) {
   await afterTechnicalCheck(fv.id, check, fv.assembly_attempt);
 }
 
-/** FR-32: a failed technical check reassembles once, then a person decides. */
-async function afterTechnicalCheck(fvId: string, check: { passed: boolean; failures: string[] }, attempt: number): Promise<FinalVideo> {
+/** FR-32: a failed technical check reassembles once, then a person decides. A missing voiceover goes to the owner instead (AM4-6). */
+async function afterTechnicalCheck(fvId: string, check: { passed: boolean; failures: string[] }, attempt: number, now = new Date()): Promise<FinalVideo> {
   const fv = await one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
-  await logCheck({ finalVideoId: fvId }, "technical", check.passed, check.passed ? `duration, 1080x1920, audio OK (attempt ${attempt})` : check.failures.join("; "));
-  if (check.passed) {
-    await q("UPDATE final_videos SET technical_check_status = 'passed', technical_check_detail = $2 WHERE id = $1", [fvId, json({ failures: [] })]);
-    return deliver(fvId);
+  await logCheck({ finalVideoId: fvId }, "technical", check.passed, check.passed ? `duration, 1080x1920, audio and voiceover OK (attempt ${attempt})` : check.failures.join("; "));
+  if (fv.qa_verdict && fv.qa_verdict !== "skipped") await logCheck({ finalVideoId: fvId }, "visual_qa", fv.qa_verdict === "pass", fv.qa_detail ?? fv.qa_verdict);
+  await logCheck({ finalVideoId: fvId }, "voice", fv.voice_status !== "failed", fv.voice_status === "failed" ? `voiceover could not be generated: ${fv.voice_detail ?? ""}` : `voice ${fv.voice_status ?? "unknown"}`);
+  const onlyVoice = !check.passed && fv.voice_status === "failed" && check.failures.every((f) => /voiceover audio/.test(f)) && fv.file_path;
+  if (check.passed || onlyVoice) {
+    // A video whose only problem is a failed voiceover is not a Review-tab problem: it goes to the owner
+    // with a Retry voiceover button (AM4-6), and Auto-post is downgraded to Review first.
+    await q("UPDATE final_videos SET technical_check_status = $2, technical_check_detail = $3 WHERE id = $1", [fvId, check.passed ? "passed" : "failed", json({ failures: check.failures })]);
+    return deliver(fvId, now);
   }
   await q("UPDATE final_videos SET technical_check_status = 'failed', technical_check_detail = $2 WHERE id = $1", [fvId, json({ failures: check.failures })]);
   if (attempt < 2) {
     await audit("assembly", "technical_check.reassemble", "final_video", fvId, { failures: check.failures });
-    return assembleVersion(fv.storyboard_version_id, attempt + 1);
+    // Reassembly reuses the stored clips and the cached voiceover: no credits, no characters.
+    return assembleVersion(fv.storyboard_version_id, attempt + 1, { style: fv.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : undefined, now, reason: undefined });
   }
   const p = await one<Project>("SELECT * FROM projects WHERE id = $1", [fv.project_id]);
   await q("UPDATE storyboard_versions SET state = 'in_review' WHERE id = $1", [fv.storyboard_version_id]);
@@ -239,36 +315,71 @@ async function afterTechnicalCheck(fvId: string, check: { passed: boolean; failu
   return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
 }
 
-/** Delivery by mode once a video passes its technical check (or a person approves it). */
-export async function deliver(fvId: string): Promise<FinalVideo> {
+/** Older final videos of the project that never posted are replaced by the newest one. */
+async function supersedeOlder(fv: FinalVideo) {
+  await q(
+    "UPDATE final_videos SET publish_state = 'rejected', held_reason = 'Replaced by a newer version of this video' WHERE project_id = $1 AND id <> $2 AND publish_state IN ('not_posted','awaiting_approval','held','approved')",
+    [fv.project_id, fv.id],
+  );
+  await q("UPDATE publish_jobs SET status = 'failed', error = 'replaced by a newer version' WHERE final_video_id IN (SELECT id FROM final_videos WHERE project_id = $1 AND id <> $2) AND status IN ('queued','held') AND platform_post_id IS NULL", [fv.project_id, fv.id]);
+}
+
+/**
+ * Delivery by mode once a video passes its technical check. Automatic videos
+ * are decided by the owner's current setting compared with the run's (AM4-1):
+ * Off holds the video, a downgrade waits for the owner, and Auto-post goes to
+ * the final checks and posts at its slot (AM4-7). A failed voice, or a
+ * borderline, failed or errored visual check forces Review first.
+ */
+export async function deliver(fvId: string, now = new Date()): Promise<FinalVideo> {
   const fv = await one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
   const p = await one<Project>("SELECT * FROM projects WHERE id = $1", [fv.project_id]);
-  const run = p.run_id ? await maybe<{ id: string; setting: string }>("SELECT id, setting FROM automation_runs WHERE id = $1", [p.run_id]) : null;
+  const b = await getBusiness(p.business_id);
+  await supersedeOlder(fv);
+  const run = p.run_id ? await maybe<{ id: string; setting: "review_first" | "auto_post"; outcome: string | null; target_post_at: Date | null }>("SELECT id, setting, outcome, target_post_at FROM automation_runs WHERE id = $1", [p.run_id]) : null;
+  await q("UPDATE storyboard_versions SET state = 'complete' WHERE id = $1", [fv.storyboard_version_id]);
+  await q("UPDATE projects SET status = 'complete', updated_at = now() WHERE id = $1", [p.id]);
   if (p.origin !== "auto" || !run) {
-    await q("UPDATE storyboard_versions SET state = 'complete' WHERE id = $1", [fv.storyboard_version_id]);
-    await q("UPDATE projects SET status = 'complete', updated_at = now() WHERE id = $1", [p.id]);
     await notify(p.business_id, "video_ready", `Your video "${p.title}" is ready. Check it and rate it.`, `/projects/${p.id}`);
-  } else if (run.setting === "review_first") {
-    // FR-31.18: lands in the suite as "Awaiting approval"; the owner is the human check.
-    await q("UPDATE final_videos SET publish_state = 'awaiting_approval', expires_at = now() + ($2 || ' days')::interval WHERE id = $1", [fvId, String(LIMITS.reviewFirstExpiryDays)]);
-    await q("UPDATE storyboard_versions SET state = 'complete' WHERE id = $1", [fv.storyboard_version_id]);
-    await q("UPDATE projects SET status = 'complete', updated_at = now() WHERE id = $1", [p.id]);
-    await q("UPDATE automation_runs SET outcome = 'awaiting_approval' WHERE id = $1", [run.id]);
-    await notify(p.business_id, "awaiting_approval", "A new scheduled video is awaiting your approval.", `/projects/${p.id}`);
-  } else {
-    // Auto-post: no reviewer step. A video that passed its technical check goes straight to the
-    // final checks and posting; only major problems (failed renders, failed technical checks) reach the Review tab.
-    await q("UPDATE storyboard_versions SET state = 'complete' WHERE id = $1", [fv.storyboard_version_id]);
-    await q("UPDATE projects SET status = 'complete', updated_at = now() WHERE id = $1", [p.id]);
-    const { approveForPosting } = await import("./publish");
-    await approveForPosting(fvId, "auto_post", { passed: true, detail: "passed its technical check; no reviewer step", by: "auto-post" });
+    if (fv.voice_status === "failed") await notify(p.business_id, "voice_failed", `The voiceover for "${p.title}" could not be generated. Open the video to retry the voiceover.`, `/projects/${p.id}`);
+    await audit("assembly", "video.delivered", "final_video", fvId, { origin: p.origin });
+    return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
   }
-  await audit("assembly", "video.delivered", "final_video", fvId, { origin: p.origin, setting: run?.setting ?? null });
+  const { approveForPosting, holdBecauseOff, holdForOwner } = await import("./publish");
+  const decision = postingDecision(run.setting, b.automatic_mode_setting, b.paused);
+  if (run.outcome === "cancelled" || decision === "off") {
+    await holdBecauseOff(fvId, p.id, run.id, now);
+    return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
+  }
+  const downgrades: string[] = [];
+  if (fv.voice_status === "failed") downgrades.push("voiceover could not be generated");
+  if (fv.voice_status === "builtin" && elevenLabsConfigured()) downgrades.push("the backup voice was used because the chosen voice failed");
+  if (fv.qa_verdict && !["pass", "skipped"].includes(fv.qa_verdict)) downgrades.push(fv.qa_verdict === "error" ? "the visual check could not run" : `the visual check needs a person (${fv.qa_detail ?? fv.qa_verdict})`);
+  if (fv.revision > 1) downgrades.push("this video was changed after the automatic approval");
+  if (decision === "review_first" || downgrades.length) {
+    if (run.setting === "auto_post" && downgrades.length) await logCheck({ finalVideoId: fvId, runId: run.id }, "automatic_mode", false, `Auto-post downgraded to Review first: ${downgrades.join("; ")}`);
+    const reason = downgrades.length ? `${downgrades.join("; ")}. Give it a thumbs up to post` : "Give it a thumbs up to post";
+    await holdForOwner(fvId, reason[0].toUpperCase() + reason.slice(1), now);
+    if (fv.voice_status === "failed") await notify(p.business_id, "voice_failed", "The voiceover for an automatic video could not be generated, so it is waiting for you. Open it to retry the voiceover.", `/projects/${p.id}`);
+    if (downgrades.length) await audit("assembly", "autopost.downgraded", "final_video", fvId, { reasons: downgrades });
+    return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
+  }
+  // Auto-post: posts at its slot; a late video posts inside the 6-hour grace window, else at the next slot.
+  const { scheduleFor } = await import("./automation");
+  const sched = await scheduleFor(b);
+  const timing = postTiming(now, run.target_post_at ? new Date(run.target_post_at) : null, sched);
+  const postAt = timing.action === "wait" ? timing.until : timing.action === "late" ? timing.nextSlot : null;
+  const r = await approveForPosting(fvId, "auto_post", { passed: true, detail: "passed its technical check; no reviewer step", by: "auto-post" }, { postAt, now });
+  if (r.queued && timing.action === "late") {
+    await q("UPDATE final_videos SET held_reason = $2 WHERE id = $1", [fvId, `${timing.reason} (${fmtInZone(timing.nextSlot, sched.timezone)}).`]);
+    await notify(p.business_id, "held", `${timing.reason}: ${fmtInZone(timing.nextSlot, sched.timezone)}.`, `/projects/${p.id}`);
+  }
+  await audit("assembly", "video.delivered", "final_video", fvId, { origin: p.origin, setting: run.setting, post_at: postAt?.toISOString() ?? "now" });
   return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
 }
 
 export async function latestFinalVideo(projectId: string): Promise<FinalVideo | null> {
-  return maybe<FinalVideo>("SELECT * FROM final_videos WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1", [projectId]);
+  return maybe<FinalVideo>("SELECT * FROM final_videos WHERE project_id = $1 ORDER BY created_at DESC, revision DESC LIMIT 1", [projectId]);
 }
 
 export async function recordExport(fvId: string, actor: string): Promise<void> {
@@ -276,3 +387,44 @@ export async function recordExport(fvId: string, actor: string): Promise<void> {
   await audit(actor, "video.exported", "final_video", fvId);
 }
 
+async function reassemblable(projectId: string, businessId: string) {
+  const p = await one<Project>("SELECT * FROM projects WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL", [projectId, businessId]).catch(() => null);
+  if (!p) throw new UserError("Project not found.");
+  const fv = await latestFinalVideo(projectId);
+  if (!fv || !fv.file_path) throw new UserError("There is no finished video to change yet.");
+  if (fv.publish_state === "posted") throw new UserError("This video is already posted.");
+  const scenes = await getScenes(fv.storyboard_version_id);
+  if (scenes.some((s) => !s.clip_path)) throw new UserError("Some clips are missing, so this video cannot be re-assembled.");
+  return { p, fv };
+}
+
+/**
+ * AM4-11 restyle without re-rendering: a new final video from the stored clips
+ * and cached voiceover. No render job, no provider credits, no voice characters.
+ */
+export async function restyleVideo(projectId: string, businessId: string, actor: string, change: Partial<Pick<CaptionStyle, "text_mode" | "preset" | "position" | "size" | "color">>): Promise<FinalVideo> {
+  const { fv } = await reassemblable(projectId, businessId);
+  const b = await getBusiness(businessId);
+  const base = fv.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : normalizeCaptionStyle(b.caption_style);
+  const style = normalizeCaptionStyle({ ...base, ...change });
+  await audit(actor, "video.restyled", "project", projectId, { style });
+  return assembleVersion(fv.storyboard_version_id, 1, { style, reason: "restyle" });
+}
+
+/** AM4-6: "Retry voiceover" re-synthesizes the failed lines and re-assembles; clips are reused. */
+export async function retryVoiceover(projectId: string, businessId: string, actor: string): Promise<FinalVideo> {
+  const { fv } = await reassemblable(projectId, businessId);
+  if (fv.voice_status !== "failed" && fv.voice_status !== "builtin") throw new UserError("The voiceover is fine; there is nothing to retry.");
+  await q("UPDATE scenes SET voice_status = NULL, voice_error = NULL, voiceover_hash = NULL, voiceover_path = NULL WHERE storyboard_version_id = $1 AND voice_status IN ('failed','builtin')", [fv.storyboard_version_id]);
+  await audit(actor, "voiceover.retry", "project", projectId);
+  const style = fv.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : undefined;
+  return assembleVersion(fv.storyboard_version_id, 1, { style, reason: "retry voiceover" });
+}
+
+/** AM4-6: the owner confirms posting a manual video without its voiceover. */
+export async function confirmNoVoice(fvId: string, actor: string): Promise<void> {
+  await q("UPDATE final_videos SET voice_confirmed_by = $2 WHERE id = $1", [fvId, actor]);
+  await audit(actor, "voiceover.skip_confirmed", "final_video", fvId);
+}
+
+export { LIMITS };

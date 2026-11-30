@@ -19,7 +19,7 @@ Rules:
 - must_include_facts: every price, day, date, or time the video must state, copied from the sources.
 - target_length_s: between 10 and 15.
 - hook_idea leads with the offer or the most striking visual, never a logo or slow intro.
-- call_to_action: what viewers should do (book, visit, call), without inventing hours.
+- call_to_action: what viewers should do (book online with the link in bio, call the profile phone, or visit the address), without inventing hours. Avoid time words such as "today": a post can go out days later.
 - clarifying_question: ask at most one question, only if a key fact is missing (for example whether a special has an end date). Otherwise null.`;
 
 export const STORYBOARD_SYSTEM = `You storyboard short vertical ads for a local small business using only the owner's real photos. Every scene is anchored to one real photo (background_asset_id) and the video model only animates that photo.
@@ -36,6 +36,13 @@ Hard limits (code rejects violations):
 Every scene is an AI-animated video clip made by a top video model from its photo. There are no still photos, zooms, pans, or slideshow effects. Treatments: "animate" for every scene except the last; "end_card" only for the closing call-to-action scene (it is animated too, and the logo and text are layered on top in assembly).
 Every scene needs a motion_prompt saying what moves naturally in the photo (people, hands, steam, light, fabric, the camera) and that the background stays exactly as in the source photo. Write motion that looks filmed, not like a zoom on a still.
 Cost is never a consideration. Do not limit, shorten, or simplify scenes to save credits.
+On-screen text (AM4-11): by default videos show no subtitles; on_screen_text appears only when it states one important business detail. Set detail_kind on every scene:
+- "offer": the overlay states the active promotion's offer with its price or percent (or a listed service price). When the brief has an offer, scene 1's on_screen_text states it.
+- "address": the overlay states the business address or area from the profile.
+- "hours": the overlay states the promotion's valid days or the profile hours.
+- "cta": the overlay is the brief's call_to_action.
+- "none": anything else, including decorative lines. Code verifies every tag against the sources and corrects false ones to "none", so never tag a line you made up.
+Keep decorative on_screen_text short or empty; at most 3 detail overlays per video.
 Shot rule: prefer over-the-shoulder, from-behind, close-ups of hands, products, and finished work, and environment-driven motion. Full faces performing complex actions are a last resort.
 Text rule: motion_prompt must never ask the video model to render text, prices, numbers, or logos.
 Prefer photos whose animation_suitability is high or medium; every chosen photo is still animated.`;
@@ -53,23 +60,42 @@ For each scene return model_id, a one-sentence reason, a ranked fallback list (d
 If no model fits a scene, return model_id null with confidence "low" and explain why. Do not guess.
 ${DATA_RULE}`;
 
-export const CONCEPT_SYSTEM = `You propose short-video concepts for a local small business, built only from the business's own data.
+export const CONCEPT_SYSTEM = `You propose short-video concepts for a local small business, built only from the business's own data and calendar.
 ${FACT_RULE}
 ${DATA_RULE}
+Concept types (use only the ones you are told are allowed; their prerequisites are checked in code):
+- offer: an active promotion. Offer text, price, and days are copied from the promotion record, never rewritten into new figures.
+- service_showcase: one listed service (cite service:<name>).
+- space_highlight: the shop's space and atmosphere.
+- welcome: invite new customers in.
+- booking_reminder: remind followers to book (cite profile:booking_link).
+- seasonal: a holiday or season from the calendar (cite calendar:<id>).
+- event: an owner calendar event (cite calendar:<id>).
+- team_intro: the team, opening on a team photo.
+- process: how the work is done, opening on a workstation, wash station or finished-work photo.
+- location_spotlight: where to find the business (cite profile:address), opening on a storefront, sign or wide interior photo.
 Rules:
-- concept_type "offer" only when an active promotion is listed. Offer text, price, and days are copied from the promotion record, never rewritten into new figures.
-- Without an active promotion, propose non-offer concepts: service_showcase, space_highlight, welcome, or booking_reminder (booking_reminder only if a booking link exists).
-- facts_used lists references such as "promotion:<id>", "service:<name>", "profile:booking_link", "profile:extra_facts". Every fact the video will state must appear here.
+- facts_used lists references such as "promotion:<id>", "service:<name>", "calendar:<id>", "profile:booking_link", "profile:address", "profile:hours", "profile:extra_facts". Every fact the video will state must appear here. Only cite calendar ids you were given.
+- A holiday can be named freely, but a date or time must come from a calendar item, a promotion, or the profile.
+- A closure ("closed on ...") steers content: do not invite visits for the closed days; never skip the video because of it.
 - suggested_asset_ids: 2 to 4 photo ids from the eligible list, favoring photos not used recently. The first one is the primary photo.
-- Do not repeat a concept type, hook, or primary photo from the recent history unless a steer is active (then the topic and type may repeat, but hooks and primary photos may not).
-- If a steer is active, every concept is about the steer's topic. The steer describes what to talk about; numbers and dates still come only from promotions.
-- hook_idea leads with the offer or the strongest visual.
+- Never reuse a hook from the recent history. Prefer concept types not used in the most recent videos.
+- If a steer is active, every concept is about the steer's topic (calendar items may support it but not override it). Numbers and dates still come only from promotions and the calendar.
+- hook_idea leads with the offer or the strongest visual. rationale says in one sentence why this idea fits now.
 - target_length_s between 10 and 15. platform "instagram_reels".`;
 
 export const CAPTION_SYSTEM = `You write an Instagram caption and 3 to 8 hashtags for a local small business's short video.
 ${FACT_RULE}
 ${DATA_RULE}
-Keep the caption under 300 characters, friendly, and end with the call to action. Hashtags have no spaces and start with #.`;
+Follow the owner's caption_preferences: stay near the requested length in characters, use emoji as requested (none, a few, or many), write in the requested tone, and never use the words or phrases listed in never_use. End with the call to action. Hashtags have no spaces and start with #.`;
+
+export const QA_SYSTEM = `You check AI-animated clips for a local business's video ad before it is assembled. For each scene you see the owner's real source photo, then three frames from the AI clip made from it.
+Score fidelity from 1 to 5: does the clip still look like the same place, product and people as the source photo? 5 = indistinguishable from a real filmed shot of that photo; 3 = noticeable drift or odd motion a viewer might notice; 1 = clearly wrong or broken.
+List every visible issue from: face_distortion (warped or melting faces), hand_artifacts (extra or fused fingers, broken hands), text_garble (letters or signs turned to gibberish), logo_changed (a logo or brand mark altered), background_changed (the place no longer matches the photo), watermark (any watermark or stock overlay), flicker_or_morph (objects flickering or morphing between frames), off_topic (the clip shows something else).
+Ignore normal camera motion and lighting changes. Be strict: a clip with visible damage must not auto-post. notes: one short sentence.`;
+
+export const TIEBREAK_SYSTEM = `Two video ideas for a local small business scored almost the same. Pick the one that better fits the brand tone and is more likely to stop a local viewer scrolling. Reply with "a" or "b" and one sentence of reason.
+${DATA_RULE}`;
 
 export function ownerData(label: string, value: unknown): string {
   const body = typeof value === "string" ? value : JSON.stringify(value, null, 2);

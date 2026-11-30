@@ -69,8 +69,27 @@ export type SceneRole = (typeof SCENE_ROLES)[number];
 export const TREATMENTS = ["animate", "end_card"] as const;
 export type Treatment = (typeof TREATMENTS)[number];
 
-export const CONCEPT_TYPES = ["offer", "service_showcase", "space_highlight", "welcome", "booking_reminder"] as const;
+/** The five v3 types plus the five v4 types (AM4-16). Tips and testimonials are out of scope. */
+export const CONCEPT_TYPES = [
+  "offer",
+  "service_showcase",
+  "space_highlight",
+  "welcome",
+  "booking_reminder",
+  "seasonal",
+  "event",
+  "team_intro",
+  "process",
+  "location_spotlight",
+] as const;
 export type ConceptType = (typeof CONCEPT_TYPES)[number];
+
+/** Concepts that invite a visit; a closure lowers their score for posts that land in or just before it (AM4-15). */
+export const VISIT_INVITING_TYPES: ConceptType[] = ["welcome", "booking_reminder", "location_spotlight"];
+
+/** Business details that may appear as on-screen text in details_only mode (AM4-11). */
+export const DETAIL_KINDS = ["offer", "address", "hours", "cta", "none"] as const;
+export type DetailKind = (typeof DETAIL_KINDS)[number];
 
 export const PLATFORMS = ["instagram_reels", "tiktok"] as const;
 
@@ -101,6 +120,18 @@ export const LIMITS = {
   weeklyCapMax: 3,
   reevaluationWindowDays: 60,
   defaultCadenceDays: 7,
+  // v4 (proposals, AM4-3, AM4-7, AM4-11, AM4-12, AM4-17)
+  runLeaseMinutes: 30,
+  stuckRunMinutes: 30,
+  maxDetailOverlays: 3,
+  minDetailOverlaySeconds: 2,
+  captionMaxChars: 2200,
+  maxHashtags: 15,
+  maxAlwaysHashtags: 5,
+  candidatesPerRun: 4,
+  candidatesPerSuggest: 6,
+  tieBreakMargin: 5,
+  reminderDayOfExpiry: 5,
 } as const;
 
 /** Which router tags a scene implies, derived from its shot and photo tags. */

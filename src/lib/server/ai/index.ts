@@ -11,6 +11,10 @@ import {
   RevisionSchema,
   RouterOutputSchema,
   StoryboardDraftSchema,
+  TieBreakSchema,
+  VisualQaSchema,
+  type TieBreak,
+  type VisualQa,
   type Brief,
   type BriefResult,
   type Caption,
@@ -23,7 +27,8 @@ import {
 } from "../../core/schemas";
 import { registryAsText, type RegistryModel } from "../../core/router-rules";
 import { config } from "../config";
-import { BRIEF_SYSTEM, CAPTION_SYSTEM, CONCEPT_SYSTEM, ownerData, REVISE_SYSTEM, ROUTER_SYSTEM, STORYBOARD_SYSTEM, TAGGER_SYSTEM } from "./prompts";
+import { BRIEF_SYSTEM, CAPTION_SYSTEM, CONCEPT_SYSTEM, ownerData, QA_SYSTEM, REVISE_SYSTEM, ROUTER_SYSTEM, STORYBOARD_SYSTEM, TAGGER_SYSTEM, TIEBREAK_SYSTEM } from "./prompts";
+import type { CaptionPrefs } from "../../core/caption-prefs";
 import { mockAi } from "./mock";
 import { recordClaudeUsage } from "../usage";
 
@@ -37,6 +42,33 @@ export interface BusinessContext {
   address: string;
   booking_link: string;
   promotions: { id: string; offer_text: string; price: string; valid_days: string[]; start_date: string; end_date: string | null }[];
+  // v4 (AM4-14, Q17)
+  hours: string;
+  phone: string;
+}
+
+/** Why the idea was chosen, passed to the storyboard and caption so the video stays consistent (AM4-14). */
+export interface IdeaContext {
+  rationale: string | null;
+  calendar_name: string | null;
+}
+
+export interface CalendarForAi {
+  id: string;
+  name: string;
+  kind: string;
+  start: string;
+  end: string;
+  notes: string;
+  days_until: number;
+}
+
+export interface QaSceneInput {
+  scene_order: number;
+  subject: string;
+  /** The source crop photo, then 3 frames of the raw clip (15%, 50%, 85%). */
+  sourceJpegBase64: string;
+  framesJpegBase64: string[];
 }
 
 export interface AssetSummary {
@@ -72,8 +104,8 @@ export interface HistoryForConcepts {
 export interface Ai {
   tagPhoto(input: { imageBase64: string; mediaType: "image/jpeg" | "image/png"; filename: string; business: BusinessContext }): Promise<PhotoTags>;
   improveBrief(input: { prompt: string; business: BusinessContext; assets: AssetSummary[]; clarifyingAnswer?: string | null }): Promise<BriefResult>;
-  draftStoryboard(input: { brief: Brief; business: BusinessContext; assets: AssetSummary[]; suggestedAssetIds?: string[]; feedback?: string[] }): Promise<StoryboardDraft>;
-  reviseStoryboard(input: { brief: Brief; business: BusinessContext; assets: AssetSummary[]; current: StoryboardDraft; instruction: string; feedback?: string[] }): Promise<Revision>;
+  draftStoryboard(input: { brief: Brief; business: BusinessContext; assets: AssetSummary[]; suggestedAssetIds?: string[]; feedback?: string[]; context?: IdeaContext | null }): Promise<StoryboardDraft>;
+  reviseStoryboard(input: { brief: Brief; business: BusinessContext; assets: AssetSummary[]; current: StoryboardDraft; instruction: string; feedback?: string[]; context?: IdeaContext | null }): Promise<Revision>;
   route(input: { brief: Brief; scenes: RouterSceneInput[]; models: RegistryModel[]; feedback?: string[] }): Promise<RouterOutput>;
   concepts(input: {
     count: number;
@@ -84,8 +116,17 @@ export interface Ai {
     feedbackSummary: string;
     assetUsage: Record<string, number>;
     feedback?: string[];
+    /** v4: only types whose prerequisites pass (AM4-16), calendar items inside their window (AM4-15). */
+    allowedTypes: string[];
+    calendar: CalendarForAi[];
+    postDate: string;
+    recentTypes: string[];
   }): Promise<ConceptDraft[]>;
-  caption(input: { brief: Brief; business: BusinessContext; scenes: Pick<SceneDraft, "voiceover" | "on_screen_text">[]; feedback?: string[] }): Promise<Caption>;
+  caption(input: { brief: Brief; business: BusinessContext; scenes: Pick<SceneDraft, "voiceover" | "on_screen_text">[]; feedback?: string[]; prefs: CaptionPrefs; instruction?: string | null; context?: IdeaContext | null }): Promise<Caption>;
+  /** AM4-8: one vision call per video. */
+  visualQa(input: { scenes: QaSceneInput[] }): Promise<VisualQa>;
+  /** AM4-17: a low-effort call that sees only the top two candidates and the brand tone. */
+  tieBreak(input: { a: { goal: string; hook: string; rationale: string }; b: { goal: string; hook: string; rationale: string }; tone: string }): Promise<TieBreak>;
 }
 
 export class AiError extends Error {}
@@ -102,10 +143,11 @@ async function structured<S extends z.ZodType>(
   system: string,
   content: Anthropic.Beta.Messages.BetaContentBlockParam[] | string,
   effort: "low" | "medium" | "high" = "medium",
+  maxTokens = 16000,
 ): Promise<z.infer<S>> {
   const res = await anthropic().beta.messages.parse({
     model: config.claudeModel,
-    max_tokens: 16000,
+    max_tokens: maxTokens,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     thinking: { type: "adaptive" },
@@ -139,20 +181,20 @@ const liveAi: Ai = {
         (clarifyingAnswer ? " The owner already answered your clarifying question, so set clarifying_question to null." : ""),
     );
   },
-  async draftStoryboard({ brief, business, assets, suggestedAssetIds, feedback }) {
+  async draftStoryboard({ brief, business, assets, suggestedAssetIds, feedback, context }) {
     const suggested = suggestedAssetIds?.length ? `\nThe concept suggests these photos, in order: ${suggestedAssetIds.join(", ")}. Use the first one as the hook's background.` : "";
     return structured("storyboard",
       StoryboardDraftSchema,
       STORYBOARD_SYSTEM,
-      `${ownerData("business_profile", business)}\n${ownerData("brief", brief)}\nEligible photos (use only these ids):\n${JSON.stringify(assets, null, 1)}${suggested}\nWrite the storyboard.${feedbackBlock(feedback)}`,
+      `${ownerData("business_profile", business)}\n${ownerData("brief", brief)}\n${ideaContext(context)}Eligible photos (use only these ids):\n${JSON.stringify(assets, null, 1)}${suggested}\nWrite the storyboard.${feedbackBlock(feedback)}`,
       "high",
     );
   },
-  async reviseStoryboard({ brief, business, assets, current, instruction, feedback }) {
+  async reviseStoryboard({ brief, business, assets, current, instruction, feedback, context }) {
     return structured("revise",
       RevisionSchema,
       REVISE_SYSTEM,
-      `${ownerData("business_profile", business)}\n${ownerData("brief", brief)}\nEligible photos:\n${JSON.stringify(assets, null, 1)}\nCurrent storyboard:\n${JSON.stringify(current, null, 1)}\n${ownerData("requested_change", instruction)}\nReturn the full revised storyboard.${feedbackBlock(feedback)}`,
+      `${ownerData("business_profile", business)}\n${ownerData("brief", brief)}\n${ideaContext(context)}Eligible photos:\n${JSON.stringify(assets, null, 1)}\nCurrent storyboard:\n${JSON.stringify(current, null, 1)}\n${ownerData("requested_change", instruction)}\nReturn the full revised storyboard.${feedbackBlock(feedback)}`,
       "high",
     );
   },
@@ -163,26 +205,49 @@ const liveAi: Ai = {
       `${ownerData("brief", brief)}\nAnimated scenes (with background photo tags and derived router tags):\n${JSON.stringify(scenes, null, 1)}\n\nRegistry (usable models only):\n${registryAsText(models)}\n\nReturn one decision per scene_order.${feedbackBlock(feedback)}`,
     );
   },
-  async concepts({ count, business, assets, history, steer, feedbackSummary, assetUsage, feedback }) {
+  async concepts({ count, business, assets, history, steer, feedbackSummary, assetUsage, feedback, allowedTypes, calendar, postDate, recentTypes }) {
     const out = await structured("concepts",
       ConceptListSchema,
       CONCEPT_SYSTEM,
       `${ownerData("business_profile", business)}\n${steer ? ownerData("active_steer", steer) : "No active steer."}\n` +
+        `Planned post date: ${postDate}.\n` +
+        `Calendar items inside their window (cite as calendar:<id>; closures and notes steer content only):\n${calendar.length ? ownerData("calendar", calendar) : "none"}\n` +
+        `Concept types you may use (their prerequisites are met): ${allowedTypes.join(", ")}.\nTypes of the most recent automatic videos, newest first (prefer others): ${recentTypes.join(", ") || "none"}.\n` +
         `Eligible photos:\n${JSON.stringify(assets, null, 1)}\nPhoto usage counts (prefer low): ${JSON.stringify(assetUsage)}\n` +
-        `Recent concept history (last 14 days): ${JSON.stringify(history)}\nOwner feedback so far: ${feedbackSummary || "none"}\nexternal_signals: []\n` +
-        `Return exactly ${count} concept(s)${count > 1 ? ", each of a different concept_type where the profile allows" : ""}.${feedbackBlock(feedback)}`,
+        `Recent concept history: ${JSON.stringify(history)}\nOwner feedback so far: ${feedbackSummary || "none"}\n` +
+        `Return exactly ${count} candidate concept(s)${count > 1 ? ", each of a different concept_type where the allowed types permit" : ""}.${feedbackBlock(feedback)}`,
     );
     return out.concepts;
   },
-  async caption({ brief, business, scenes, feedback }) {
+  async caption({ brief, business, scenes, feedback, prefs, instruction, context }) {
     return structured("caption",
       CaptionSchema,
       CAPTION_SYSTEM,
-      `${ownerData("business_profile", business)}\n${ownerData("brief", brief)}\nVideo lines: ${JSON.stringify(scenes)}\nWrite the caption.${feedbackBlock(feedback)}`,
+      `${ownerData("business_profile", business)}\n${ownerData("brief", brief)}\n${ideaContext(context)}${ownerData("caption_preferences", { length_characters: { short: 125, medium: 300, long: 600 }[prefs.length], emoji: prefs.emoji, tone: prefs.tone || business.tone || "friendly", never_use: prefs.banned })}\n` +
+        `${instruction ? ownerData("caption_request", instruction) : ""}\nVideo lines: ${JSON.stringify(scenes)}\nWrite the caption. Do not add a signature line or fixed hashtags; code adds them.${feedbackBlock(feedback)}`,
       "low",
     );
   },
+  async visualQa({ scenes }) {
+    const content: Anthropic.Beta.Messages.BetaContentBlockParam[] = [];
+    for (const s of scenes) {
+      content.push({ type: "text", text: `Scene ${s.scene_order} (${s.subject || "scene"}). Source photo:` });
+      content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: s.sourceJpegBase64 } });
+      content.push({ type: "text", text: `Scene ${s.scene_order}: frames at 15%, 50% and 85% of the AI clip:` });
+      for (const f of s.framesJpegBase64) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: f } });
+    }
+    content.push({ type: "text", text: "Score every scene." });
+    return structured("visual_qa", VisualQaSchema, QA_SYSTEM, content, "medium");
+  },
+  async tieBreak({ a, b, tone }) {
+    return structured("concept_pick", TieBreakSchema, TIEBREAK_SYSTEM, `Brand tone: ${tone || "friendly"}\n${ownerData("candidate_a", a)}\n${ownerData("candidate_b", b)}\nPick one.`, "low", 2000);
+  },
 };
+
+function ideaContext(c: IdeaContext | null | undefined): string {
+  if (!c || (!c.rationale && !c.calendar_name)) return "";
+  return `${ownerData("why_this_idea", { rationale: c.rationale, calendar_item: c.calendar_name })}\n`;
+}
 
 export function getAi(): Ai {
   return config.aiMode === "live" ? liveAi : mockAi;

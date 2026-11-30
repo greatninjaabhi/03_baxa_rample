@@ -59,6 +59,9 @@ export async function uploadPhoto(input: {
     fs.rmSync(dir, { recursive: true, force: true });
   }
   await tagAsset(id, safeName);
+  // AM4-3: uploading photos makes a business whose run was skipped for the library due again at once.
+  const { dueAgainIfOwnerFixable } = await import("./automation");
+  await dueAgainIfOwnerFixable(input.businessId);
   return one<Asset>("SELECT * FROM assets WHERE id = $1", [id]);
 }
 

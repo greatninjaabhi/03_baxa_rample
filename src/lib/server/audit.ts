@@ -13,6 +13,8 @@ export async function notify(businessId: string, kind: string, message: string, 
 }
 
 export async function logCheck(target: { runId?: string | null; finalVideoId?: string | null }, name: string, passed: boolean, detail: string) {
+  // A check belongs to a run or a final video; a manual video's pre-assembly checks are logged later on the video.
+  if (!target.runId && !target.finalVideoId) return;
   await q("INSERT INTO check_results (id, run_id, final_video_id, check_name, passed, detail) VALUES ($1,$2,$3,$4,$5,$6)", [
     newId(),
     target.runId ?? null,

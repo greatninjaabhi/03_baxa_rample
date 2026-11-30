@@ -115,30 +115,63 @@ export async function recordClaudeUsage(res: ResponseLike, purpose: string): Pro
   }
 }
 
+// USD per character of ElevenLabs text-to-speech, keyed by model like the Claude
+// table. These are proposals from ElevenLabs' published plan pricing; check the
+// account's real rate before relying on the numbers.
+const VOICE_PRICES: Record<string, number> = {
+  eleven_multilingual_v2: 0.0003,
+  eleven_v3: 0.0003,
+  eleven_turbo_v2_5: 0.00015,
+  eleven_flash_v2_5: 0.00015,
+};
+export function voicePricePerChar(model: string | null | undefined): number {
+  return (model ? VOICE_PRICES[model] : undefined) ?? VOICE_PRICES.eleven_multilingual_v2;
+}
+
+/** Records one billed ElevenLabs call (AM4-13). Never throws. */
+export async function recordVoiceUsage(input: { model: string; characters: number; businessId?: string | null; projectId?: string | null }): Promise<void> {
+  try {
+    const s = scope.getStore();
+    const cost = Math.round(input.characters * voicePricePerChar(input.model) * 1_000_000) / 1_000_000;
+    await q(
+      `INSERT INTO api_usage (id, business_id, project_id, usage_group, service, model, purpose, characters, cost_usd)
+       VALUES ($1,$2,$3,$4,'elevenlabs',$5,'voiceover',$6,$7)`,
+      [newId("use_"), input.businessId ?? s?.businessId ?? null, input.projectId ?? s?.projectId ?? null, s?.usageGroup ?? null, input.model, input.characters, cost],
+    );
+  } catch (e) {
+    console.warn("[usage] could not record voice usage:", String(e));
+  }
+}
+
 export interface ProjectCost {
   video: number;
   claude: number;
+  voice: number;
   total: number;
 }
 
 /** Dollar cost per project: successful renders, plus Claude calls (including its share of concept generation). */
 export async function projectCosts(projectIds: string[]): Promise<Map<string, ProjectCost>> {
-  const out = new Map<string, ProjectCost>(projectIds.map((id) => [id, { video: 0, claude: 0, total: 0 }]));
+  const out = new Map<string, ProjectCost>(projectIds.map((id) => [id, { video: 0, claude: 0, voice: 0, total: 0 }]));
   if (!projectIds.length) return out;
-  const rows = await q<{ project_id: string; video: string; claude: string }>(
+  // A concept batch's Claude cost is shared by its selected or shown concepts only,
+  // so unchosen candidates do not distort it (AM4-17).
+  const rows = await q<{ project_id: string; video: string; claude: string; voice: string }>(
     `SELECT p.id AS project_id,
        (SELECT COALESCE(SUM(r.credits_used), 0) FROM render_jobs r WHERE r.project_id = p.id AND r.status = 'succeeded') AS video,
-       (SELECT COALESCE(SUM(u.cost_usd), 0) FROM api_usage u WHERE u.project_id = p.id)
-       + COALESCE((SELECT (SELECT SUM(u.cost_usd) FROM api_usage u WHERE u.usage_group = c.usage_group)
-                          / NULLIF((SELECT COUNT(*) FROM concepts c2 WHERE c2.usage_group = c.usage_group), 0)
-                   FROM concepts c WHERE c.id = p.concept_id AND c.usage_group IS NOT NULL), 0) AS claude
+       (SELECT COALESCE(SUM(u.cost_usd), 0) FROM api_usage u WHERE u.project_id = p.id AND u.service <> 'elevenlabs')
+       + COALESCE((SELECT (SELECT SUM(u.cost_usd) FROM api_usage u WHERE u.usage_group = c.usage_group AND u.service <> 'elevenlabs')
+                          / NULLIF((SELECT COUNT(*) FROM concepts c2 WHERE c2.usage_group = c.usage_group AND (c2.selected OR c2.shown)), 0)
+                   FROM concepts c WHERE c.id = p.concept_id AND c.usage_group IS NOT NULL), 0) AS claude,
+       (SELECT COALESCE(SUM(u.cost_usd), 0) FROM api_usage u WHERE u.project_id = p.id AND u.service = 'elevenlabs') AS voice
      FROM projects p WHERE p.id = ANY($1::text[])`,
     [projectIds],
   );
   for (const r of rows) {
     const video = Number(r.video);
     const claude = Number(r.claude);
-    out.set(r.project_id, { video, claude, total: video + claude });
+    const voice = Number(r.voice);
+    out.set(r.project_id, { video, claude, voice, total: video + claude + voice });
   }
   return out;
 }

@@ -16,6 +16,8 @@ export async function businessContext(businessId: string, today = todayIso()): P
     tone: b.tone,
     address: b.address,
     booking_link: b.booking_link,
+    hours: b.hours,
+    phone: b.phone,
     promotions: promos.map((p) => ({ id: p.id, offer_text: p.offer_text, price: p.price, valid_days: p.valid_days, start_date: p.start_date, end_date: p.end_date })),
   };
 }

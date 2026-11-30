@@ -13,6 +13,7 @@ Object.assign(process.env, {
   AI_MODE: "mock",
   SOCIAL_MODE: "mock",
   PUBLISH_POLL_SECONDS: "0",
+  VOICE_BUILTIN: "on",
   APP_SECRET: "test-secret-0123456789",
   // The production gates are tested by default; the pre-production test mode has its own tests below.
   PRE_PRODUCTION: "false",
@@ -285,7 +286,8 @@ describe("Automatic Mode", () => {
     expect((await db.q("SELECT * FROM projects WHERE id = $1 AND deleted_at IS NOT NULL", [p.id])).length).toBe(1);
   });
   it("Auto-post: no reviewer step; the video posts after the final checks, and a pause holds it", async () => {
-    await auto.updateAutomationSettings(businessId, owner.id, { setting: "auto_post", weeklyCap: 3, consentConfirmed: true });
+    // "Post as soon as ready" (no slots): slot timing has its own tests in v4.test.ts.
+    await auto.updateAutomationSettings(businessId, owner.id, { setting: "auto_post", weeklyCap: 3, consentConfirmed: true, slots: "asap" });
     await db.q("UPDATE business_profiles SET next_run_at = now() + interval '30 days' WHERE id = $1", [businessId]);
     const tooSoon = await auto.startRun(businessId);
     expect(tooSoon?.skip_reason).toMatch(/24 hours/);
@@ -391,7 +393,8 @@ describe("Pre-production test mode", () => {
   });
   it("charges each video its share of the Claude cost of the idea batch it came from", async () => {
     const p = await db.one<any>("SELECT p.id, c.usage_group FROM projects p JOIN concepts c ON c.id = p.concept_id WHERE c.usage_group IS NOT NULL LIMIT 1");
-    const n = (await db.one<any>("SELECT COUNT(*)::int AS n FROM concepts WHERE usage_group = $1", [p.usage_group])).n;
+    // v4 (AM4-17): the batch cost is shared by the selected or shown candidates only.
+    const n = (await db.one<any>("SELECT COUNT(*)::int AS n FROM concepts WHERE usage_group = $1 AND (selected OR shown)", [p.usage_group])).n;
     const before = (await usage.projectCosts([p.id])).get(p.id)!.claude;
     await usage.withUsageScope({ businessId, usageGroup: p.usage_group }, () =>
       usage.recordClaudeUsage({ model: "claude-opus-5-5", usage: { input_tokens: 0, output_tokens: 50_000, iterations: null } }, "concepts"),

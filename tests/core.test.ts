@@ -4,7 +4,7 @@ import { normalizeScenes, validateStoryboard } from "@/lib/core/storyboard-rules
 import type { SceneDraft } from "@/lib/core/schemas";
 import { billedDuration, rankModels, validatePick, usableByRule, type RegistryModel } from "@/lib/core/router-rules";
 import { canApprove, canEdit, nextAutomaticAttempt, canSendBack } from "@/lib/core/pipeline-rules";
-import { libraryStatus, runEligibility, technicalCheck, varietyViolations } from "@/lib/core/automation-rules";
+import { hookRepeated, libraryStatus, runEligibility, technicalCheck } from "@/lib/core/automation-rules";
 import { sceneRouterTags } from "@/lib/core/vocab";
 
 const profile: ProfileLike = {
@@ -67,6 +67,7 @@ describe("fact validator", () => {
 
 const assets = ["a1", "a2", "a3", "a4"].map((id) => ({ id, eligible: true }));
 const scene = (o: Partial<SceneDraft>): SceneDraft => ({
+  detail_kind: "none",
   role: "showcase",
   duration_s: 3,
   background_asset_id: "a1",
@@ -230,12 +231,12 @@ describe("automation rules", () => {
     expect(libraryStatus([...lib, a("7", "products")]).meetsMinimum).toBe(true);
     expect(libraryStatus([...lib, a("7", "finished_work", { customer_face: true })]).meetsMinimum).toBe(false);
   });
-  it("enforces variety within 14 days", () => {
+  it("never repeats a hook within 14 days (type and photo variety use rotation in v4)", () => {
     const now = new Date("2026-11-17");
     const hist = [{ concept_type: "offer", hook: "Open on the chair!", primary_asset_id: "x", created_at: "2026-11-10" }];
-    expect(varietyViolations({ concept_type: "offer", hook: "open on the chair", primary_asset_id: "x" }, hist, { now, steerActive: false })).toHaveLength(3);
-    expect(varietyViolations({ concept_type: "offer", hook: "new", primary_asset_id: "y" }, hist, { now, steerActive: true })).toHaveLength(0);
-    expect(varietyViolations({ concept_type: "offer", hook: "open on the chair", primary_asset_id: "x" }, [{ ...hist[0], created_at: "2026-10-01" }], { now, steerActive: false })).toHaveLength(0);
+    expect(hookRepeated("open on the chair", hist, now)).toBe(true);
+    expect(hookRepeated("new", hist, now)).toBe(false);
+    expect(hookRepeated("open on the chair", [{ ...hist[0], created_at: "2026-10-01" }], now)).toBe(false);
   });
   it("checks run eligibility", () => {
     const base = { setting: "review_first" as const, consentSetting: "review_first", paused: false, libraryOk: true, connectionOk: true, runsThisWeek: 0, weeklyCap: 1, hoursSinceLastAutoPost: null };

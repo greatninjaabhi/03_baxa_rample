@@ -3,6 +3,7 @@ import {
   ANGLES,
   AREAS,
   CONCEPT_TYPES,
+  DETAIL_KINDS,
   MOTION_TAGS,
   PLATFORMS,
   QUALITY_ISSUES,
@@ -40,7 +41,12 @@ export const BriefSchema = z.object({
   must_include_facts: z.array(z.string()),
   call_to_action: z.string(),
 });
-export type Brief = z.infer<typeof BriefSchema>;
+export type BriefCore = z.infer<typeof BriefSchema>;
+
+/** The stored brief: Claude's fields plus, for ideas, the typed facts built in code (AM4-14). */
+export interface Brief extends BriefCore {
+  typed_facts?: { ref: string; kind: string; text: string }[];
+}
 
 export const BriefResultSchema = z.object({
   brief: BriefSchema,
@@ -58,6 +64,8 @@ export const SceneDraftSchema = z.object({
   subject_description: z.string().nullable(),
   voiceover: z.string(),
   on_screen_text: z.string(),
+  /** AM4-11: which business detail the overlay states (verified and corrected in code). */
+  detail_kind: z.enum(DETAIL_KINDS),
 });
 export type SceneDraft = z.infer<typeof SceneDraftSchema>;
 
@@ -110,3 +118,20 @@ export interface Concept extends ConceptDraft {
 
 export const CaptionSchema = z.object({ caption: z.string(), hashtags: z.array(z.string()) });
 export type Caption = z.infer<typeof CaptionSchema>;
+
+/** AM4-8: one Claude vision call per video scores every raw clip against its source photo. */
+export const VisualQaSchema = z.object({
+  scenes: z.array(
+    z.object({
+      scene_order: z.number().int(),
+      fidelity: z.number().int(),
+      issues: z.array(z.enum(["face_distortion", "hand_artifacts", "text_garble", "logo_changed", "background_changed", "watermark", "flicker_or_morph", "off_topic"])),
+      notes: z.string(),
+    }),
+  ),
+});
+export type VisualQa = z.infer<typeof VisualQaSchema>;
+
+/** AM4-17: the low-effort tie-break between the top two candidates. */
+export const TieBreakSchema = z.object({ pick: z.enum(["a", "b"]), reason: z.string() });
+export type TieBreak = z.infer<typeof TieBreakSchema>;

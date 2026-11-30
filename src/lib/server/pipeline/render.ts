@@ -34,9 +34,20 @@ export interface RenderJob {
 const STALE_SUBMIT_MS = 10 * 60_000;
 
 /** Called right after a person's or a policy approval. */
-export async function startRender(versionId: string, initiatedBy: string): Promise<void> {
+export async function startRender(versionId: string, initiatedBy: string, now = new Date()): Promise<void> {
   const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [versionId]);
   if (v.state !== "approved") throw new Error(`Version ${versionId} is ${v.state}, not approved`);
+  if (v.approval_type === "policy") {
+    // AM4-2: a policy approval must still be valid (not invalidated, valid_until ahead) before credits are spent.
+    const { policyStatus } = await import("./automation");
+    const pol = await policyStatus(v.policy_approval_id, now);
+    if (!pol.valid) {
+      await q("UPDATE storyboard_versions SET state = 'failed', failure_reason = $2 WHERE id = $1", [versionId, `Not rendered: ${pol.reason}`]);
+      await q("UPDATE projects SET status = 'failed', failure_reason = $2 WHERE id = $1", [v.project_id, `Not rendered: ${pol.reason}`]);
+      await audit(initiatedBy, "render.blocked_by_policy", "storyboard_version", versionId, { reason: pol.reason });
+      return;
+    }
+  }
   await q("UPDATE storyboard_versions SET state = 'rendering' WHERE id = $1", [versionId]);
   await q("UPDATE projects SET status = 'rendering', updated_at = now() WHERE id = $1", [v.project_id]);
   for (const s of await getScenes(versionId)) {
@@ -77,6 +88,36 @@ async function failJob(job: RenderJob, kind: "provider" | "timeout", error: stri
     error.slice(0, 1000),
   ]);
   return r.length > 0;
+}
+
+/** AM4-8: a scene that failed the visual check is re-rendered on the next untried model, counted as a normal attempt. */
+export async function rerenderForQa(sceneId: string, reason: string): Promise<"queued" | "review"> {
+  const scene = await one<SceneRow>("SELECT * FROM scenes WHERE id = $1", [sceneId]);
+  const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [scene.storyboard_version_id]);
+  const attempts = await q<RenderJob>("SELECT * FROM render_jobs WHERE scene_id = $1 ORDER BY attempt_number", [sceneId]);
+  const last = attempts[attempts.length - 1];
+  if (last && last.status === "succeeded") {
+    await q("UPDATE render_jobs SET failure_kind = 'qa_failed', error = $2 WHERE id = $1", [last.id, `visual check: ${reason}`.slice(0, 1000)]);
+  }
+  const { LIMITS } = await import("../../core/vocab");
+  const tried = new Set(attempts.map((a) => a.model_id));
+  const candidates = [...scene.fallback_model_ids, ...(await getRegistry()).filter((m) => m.enabled && m.status !== "not_usable").map((m) => m.model_id)];
+  const nextModel = candidates.find((m) => !tried.has(m));
+  if (attempts.length >= LIMITS.maxRenderAttemptsPerScene || !nextModel) {
+    await markSceneForReview(scene, v, `failed the visual check and has no attempts left (${reason})`.slice(0, 120));
+    return "review";
+  }
+  await q("UPDATE scenes SET model_id = $2, render_status = 'queued', clip_path = NULL, reused_from_scene_id = NULL WHERE id = $1", [sceneId, nextModel]);
+  await enqueueJob({ ...scene, model_id: nextModel }, v, nextModel, attempts.length + 1, "visual-qa");
+  await audit("visual-qa", "scene.rerender", "scene", sceneId, { model: nextModel, reason });
+  return "queued";
+}
+
+/** AM4-1 and Q1: when Automatic Mode is turned off, queued jobs are cancelled; submitted jobs finish and their spend is recorded. */
+export async function cancelQueuedJobs(projectId: string): Promise<number> {
+  const rows = await q("UPDATE render_jobs SET status = 'cancelled', failure_kind = 'cancelled', error = 'Automatic Mode was turned off', finished_at = now() WHERE project_id = $1 AND status = 'queued' RETURNING id", [projectId]);
+  if (rows.length) await q("UPDATE scenes SET render_status = 'failed' WHERE id IN (SELECT scene_id FROM render_jobs WHERE project_id = $1 AND status = 'cancelled') AND render_status = 'queued'", [projectId]);
+  return rows.length;
 }
 
 async function afterProviderFailure(job: RenderJob) {

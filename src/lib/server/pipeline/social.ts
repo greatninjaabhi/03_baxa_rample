@@ -32,6 +32,8 @@ export async function completeConnection(businessId: string, actor: string, code
     [id, businessId, acct.accountId, acct.username, acct.accountType, encrypt(acct.token), json(acct.scopes), acct.expiresAt],
   );
   await requeueHeld(businessId);
+  const { dueAgainIfOwnerFixable } = await import("./automation");
+  await dueAgainIfOwnerFixable(businessId);
   await audit(actor, "instagram.connected", "social_connection", id, { username: acct.username, accountType: acct.accountType });
 }
 

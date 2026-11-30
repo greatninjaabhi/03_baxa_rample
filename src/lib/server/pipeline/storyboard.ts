@@ -1,15 +1,19 @@
 // Brief, storyboard, routing, revisions, approval (PRD Sections 3.2, 5, 6; FR-5 to FR-22, FR-33, FR-35).
+import { applyCaptionPrefs, fallbackCaption, findBanned, normalizeCaptionPrefs } from "../../core/caption-prefs";
+import { verifyDetail, type DetailSources } from "../../core/details";
+import { primaryPhotoBlocked } from "../../core/ideation";
 import { describeUnsupported, validateFacts, type FactSources } from "../../core/facts";
 import { canApprove, canEdit, type VersionState } from "../../core/pipeline-rules";
 import { rankModels, sceneCredits, usableModels, validatePick, type RegistryModel } from "../../core/router-rules";
 import { BriefSchema, type Brief, type Caption, type RouterPick, type SceneDraft, type StoryboardDraft } from "../../core/schemas";
 import { normalizeScenes, runtimeOf, validateStoryboard } from "../../core/storyboard-rules";
 import { sceneRouterTags } from "../../core/vocab";
-import { getAi, type AssetSummary, type RouterSceneInput } from "../ai";
+import { getAi, type AssetSummary, type IdeaContext, type RouterSceneInput } from "../ai";
+import { config } from "../config";
 import { inProjectScope } from "../usage";
 import { audit } from "../audit";
 import { json, maybe, newId, one, q, tx, UserError } from "../db";
-import { assetEligibility, factSourcesFor, getAssets, getLibraryStatus, getPins, getRegistry, registryMeta, type Asset } from "../repo";
+import { assetEligibility, factSourcesFor, getAssets, getBusiness, getLibraryStatus, getPins, getRegistry, registryMeta, type Asset } from "../repo";
 import { businessContext, eligibleAssetSummaries } from "./context";
 
 export interface Project {
@@ -29,6 +33,7 @@ export interface Project {
   failure_reason: string | null;
   deleted_at: Date | null;
   created_at: Date;
+  idea_context: { why?: string | null; rationale?: string | null; calendar?: { id: string; name?: string } | null; score?: number; breakdown?: Record<string, unknown>; post_date?: string };
 }
 
 export interface Version {
@@ -53,6 +58,8 @@ export interface Version {
   hashtags: string[];
   failure_reason: string | null;
   created_at: Date;
+  qa_verdict: "pass" | "borderline" | "fail" | "error" | "skipped" | null;
+  qa_detail: string | null;
 }
 
 export interface SceneRow {
@@ -78,6 +85,13 @@ export interface SceneRow {
   voiceover_path: string | null;
   on_screen_text: string;
   est_credits: number;
+  // v4
+  detail_kind: SceneDraft["detail_kind"];
+  detail_text: string | null;
+  voiceover_hash: string | null;
+  voiceover_ms: number | null;
+  voice_status: "ok" | "none" | "builtin" | "failed" | null;
+  voice_error: string | null;
 }
 
 export async function getProject(projectId: string, businessId?: string): Promise<Project> {
@@ -108,15 +122,34 @@ const toDraft = (s: SceneRow): SceneDraft => ({
   subject_description: s.subject_description,
   voiceover: s.voiceover,
   on_screen_text: s.on_screen_text,
+  detail_kind: s.detail_kind ?? "none",
 });
 
 // ---------------------------------------------------------------- brief
 
-async function factSourcesForProject(p: Pick<Project, "business_id" | "origin" | "original_prompt" | "clarifying_answer">): Promise<FactSources> {
+async function factSourcesForProject(p: Pick<Project, "business_id" | "origin" | "original_prompt" | "clarifying_answer"> & { idea_context?: Project["idea_context"] }): Promise<FactSources> {
   // Manual and suggested projects may also use the owner's own words; automatic runs may not.
+  // Calendar items are sources inside their window, for the planned post date (AM4-15).
+  const calendarDate = p.idea_context?.post_date ?? null;
   return p.origin === "auto"
-    ? factSourcesFor(p.business_id)
-    : factSourcesFor(p.business_id, { ownerPrompt: p.original_prompt, clarifyingAnswer: p.clarifying_answer });
+    ? factSourcesFor(p.business_id, { calendarDate })
+    : factSourcesFor(p.business_id, { ownerPrompt: p.original_prompt, clarifyingAnswer: p.clarifying_answer, calendarDate });
+}
+
+function ideaContextFor(p: Project): IdeaContext | null {
+  const c = p.idea_context ?? {};
+  if (!c.rationale && !c.calendar) return null;
+  return { rationale: c.rationale ?? null, calendar_name: c.calendar?.name ?? null };
+}
+
+/** AM4-11: the storyboard tags each overlay; code verifies the tag against the sources and corrects it. */
+async function verifyDetailKinds<T extends SceneDraft>(p: Project, brief: Brief, scenes: T[]): Promise<(T & { detail_text: string | null })[]> {
+  const { detailSourcesFor } = await import("./assemble");
+  const src: DetailSources = await detailSourcesFor({ ...p, improved_brief: brief }, await getBusiness(p.business_id));
+  return scenes.map((s) => {
+    const v = verifyDetail(s.detail_kind, s.on_screen_text, src);
+    return { ...s, detail_kind: v.kind, detail_text: v.text };
+  });
 }
 
 function briefFields(b: Brief) {
@@ -194,7 +227,8 @@ export async function answerClarifying(projectId: string, businessId: string, ac
 export async function editBrief(projectId: string, businessId: string, actor: string, brief: Brief): Promise<void> {
   const p = await getProject(projectId, businessId);
   if (p.current_version > 0) throw new UserError("The storyboard already exists; revise it instead.");
-  const parsed = BriefSchema.parse(brief);
+  // Keep the typed facts built from the idea (AM4-14); the owner edits the text fields.
+  const parsed: Brief = { ...BriefSchema.parse(brief), ...(p.improved_brief?.typed_facts ? { typed_facts: p.improved_brief.typed_facts } : {}) };
   await saveBrief(projectId, parsed, null);
   await audit(actor, "brief.edited", "project", projectId);
 }
@@ -202,13 +236,13 @@ export async function editBrief(projectId: string, businessId: string, actor: st
 // ---------------------------------------------------------------- storyboard building
 
 interface BuildResult {
-  draft: StoryboardDraft;
+  draft: Omit<StoryboardDraft, "scenes"> & { scenes: (SceneDraft & { detail_text: string | null })[] };
   warnings: string[];
   caption: Caption;
 }
 
-async function checkDraft(p: Project, brief: Brief, draft: StoryboardDraft, sources: FactSources): Promise<{ errors: string[]; warnings: string[]; scenes: SceneDraft[] }> {
-  const scenes = normalizeScenes(draft.scenes);
+async function checkDraft(p: Project, brief: Brief, draft: StoryboardDraft, sources: FactSources): Promise<{ errors: string[]; warnings: string[]; scenes: (SceneDraft & { detail_text: string | null })[] }> {
+  const scenes = await verifyDetailKinds(p, brief, normalizeScenes(draft.scenes.map((s) => ({ ...s, detail_kind: s.detail_kind ?? "none" }))));
   const rules = validateStoryboard(scenes, { assets: await assetEligibility(p.business_id), brief });
   const facts = validateFacts(
     scenes.flatMap((s, i) => [
@@ -219,35 +253,66 @@ async function checkDraft(p: Project, brief: Brief, draft: StoryboardDraft, sour
   );
   const errors = [...rules.errors];
   if (!facts.ok) errors.push(`Fact check: ${describeUnsupported(facts.unsupported)}`);
-  if (p.origin === "auto" && scenes[0]) {
-    // Variety: no primary photo repeated within 14 days in automatic runs (FR-31.13).
-    const reused = await maybe(
-      `SELECT 1 FROM projects pr JOIN storyboard_versions v ON v.project_id = pr.id JOIN scenes s ON s.storyboard_version_id = v.id
-       WHERE pr.business_id = $1 AND pr.origin = 'auto' AND pr.id <> $2 AND s.scene_order = 1 AND s.background_asset_id = $3
-         AND v.state <> 'draft' AND v.created_at >= now() - interval '14 days'`,
-      [p.business_id, p.id, scenes[0].background_asset_id],
+  if (p.origin === "auto" && scenes[0] && !config.preProduction) {
+    // Variety (AM4-16): the hook photo is not one of the last min(3, eligible photos - 1) automatic primary photos, counted in videos.
+    const recent = await q<{ background_asset_id: string }>(
+      `SELECT s.background_asset_id FROM projects pr JOIN storyboard_versions v ON v.project_id = pr.id JOIN scenes s ON s.storyboard_version_id = v.id
+       WHERE pr.business_id = $1 AND pr.origin = 'auto' AND pr.id <> $2 AND s.scene_order = 1 AND v.state <> 'draft'
+       ORDER BY v.created_at DESC LIMIT 3`,
+      [p.business_id, p.id],
     );
-    if (reused) errors.push(`Scene 1 uses photo ${scenes[0].background_asset_id}, which was the primary photo of another automatic video in the last 14 days. Use a different photo for the hook.`);
+    const eligibleCount = (await assetEligibility(p.business_id)).filter((a) => a.eligible).length;
+    if (primaryPhotoBlocked(scenes[0].background_asset_id, recent.map((r) => r.background_asset_id), eligibleCount))
+      errors.push(`Scene 1 uses photo ${scenes[0].background_asset_id}, which was the primary photo of one of the last few automatic videos. Use a different photo for the hook.`);
   }
   return { errors, warnings: rules.warnings, scenes };
 }
 
-async function writeCaption(p: Project, brief: Brief, scenes: SceneDraft[], sources: FactSources): Promise<{ caption: Caption; warning?: string }> {
+/**
+ * AM4-12: the caption gets the owner's preferences as tagged data, then code
+ * enforces them: the signature is appended once, always-include hashtags are
+ * merged and the total capped, a banned phrase triggers one regeneration and
+ * then a plain fallback, and the fact validator checks the whole caption.
+ */
+async function writeCaption(p: Project, brief: Brief, scenes: SceneDraft[], sources: FactSources, opts: { instruction?: string | null } = {}): Promise<{ caption: Caption; warning?: string }> {
   const ai = getAi();
   const business = await businessContext(p.business_id);
+  const b = await getBusiness(p.business_id);
+  const prefs = normalizeCaptionPrefs(b.caption_prefs);
   let feedback: string[] | undefined;
+  let lastProblem = "";
   for (let attempt = 0; attempt < 2; attempt++) {
-    const c = await ai.caption({ brief, business, scenes, feedback });
-    const tags = c.hashtags.map((h) => `#${h.replace(/^#+/, "").replace(/\s+/g, "")}`).filter((h) => h.length > 1).slice(0, 10);
-    const r = validateFacts([{ field: "caption", text: c.caption }, { field: "hashtags", text: tags.join(" ") }], sources);
-    if (r.ok) return { caption: { caption: c.caption.slice(0, 2200), hashtags: tags } };
-    feedback = [describeUnsupported(r.unsupported)];
+    const c = await ai.caption({ brief, business, scenes, feedback, prefs, instruction: opts.instruction ?? null, context: ideaContextFor(p) });
+    const shaped = applyCaptionPrefs(c.caption, c.hashtags, prefs);
+    const banned = findBanned(`${shaped.caption} ${shaped.hashtags.join(" ")}`, prefs.banned);
+    const r = validateFacts([{ field: "caption", text: shaped.caption }, { field: "hashtags", text: shaped.hashtags.join(" ") }], sources);
+    if (r.ok && !banned.length) return { caption: shaped };
+    feedback = [...(r.ok ? [] : [describeUnsupported(r.unsupported)]), ...(banned.length ? [`the caption uses ${banned.map((x) => `"${x}"`).join(", ")}, which the owner never wants used`] : [])];
+    lastProblem = feedback.join("; ");
   }
-  if (p.origin === "auto") throw new ValidationFailure([`Caption failed the fact check twice: ${feedback?.join("; ")}`]);
-  return {
-    caption: { caption: `${business.name ? `${business.name}. ` : ""}${brief.call_to_action}`.trim(), hashtags: ["#smallbusiness", "#shoplocal"] },
-    warning: "The suggested caption stated a fact with no source, so a plain caption was used. Edit it before posting.",
-  };
+  if (p.origin === "auto" && !/never wants/.test(lastProblem)) throw new ValidationFailure([`Caption failed the fact check twice: ${lastProblem}`]);
+  const plain = applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), ["#smallbusiness", "#shoplocal"], { ...prefs, banned: [] });
+  // The fallback must also be clean; if the signature itself breaks a rule, drop it.
+  const plainOk = validateFacts([{ field: "caption", text: plain.caption }], sources).ok && !findBanned(plain.caption, prefs.banned).length;
+  const fallback = plainOk ? plain : applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), ["#smallbusiness"], { ...prefs, signature: "", banned: [] });
+  return { caption: fallback, warning: "The suggested caption broke one of your caption rules, so a plain caption was used. Edit it before posting." };
+}
+
+/** AM4-12: "Regenerate caption" with an optional one-line instruction; a new Claude call billed to the project. */
+export async function regenerateCaption(projectId: string, businessId: string, actor: string, instruction: string): Promise<void> {
+  return inProjectScope(projectId, async () => {
+    const p = await getProject(projectId, businessId);
+    const latest = await latestVersion(projectId);
+    if (!latest || !p.improved_brief) throw new UserError("There is no storyboard yet.");
+    const fv = await maybe<{ id: string; publish_state: string; storyboard_version_id: string }>("SELECT id, publish_state, storyboard_version_id FROM final_videos WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1", [projectId]);
+    if (fv?.publish_state === "posted") throw new UserError("This video is already posted.");
+    const scenes = (await getScenes(fv?.storyboard_version_id ?? latest.id)).map(toDraft);
+    const r = await writeCaption(p, p.improved_brief, scenes, await factSourcesForProject(p), { instruction: instruction.trim().slice(0, 200) || null });
+    await q("UPDATE storyboard_versions SET caption = $2, hashtags = $3 WHERE id = $1", [fv?.storyboard_version_id ?? latest.id, r.caption.caption, json(r.caption.hashtags)]);
+    if (fv) await q("UPDATE final_videos SET caption = $2, hashtags = $3 WHERE id = $1", [fv.id, r.caption.caption, json(r.caption.hashtags)]);
+    await audit(actor, "caption.regenerated", "project", projectId, { instruction, warning: r.warning ?? null });
+    if (r.warning) throw new UserError(r.warning);
+  });
 }
 
 export class ValidationFailure extends Error {
@@ -278,6 +343,7 @@ async function buildDraft(p: Project, brief: Brief, produce: (feedback?: string[
 // ---------------------------------------------------------------- routing
 
 interface RoutedScene extends SceneDraft {
+  detail_text: string | null;
   scene_order: number;
   model_id: string | null;
   fallback_model_ids: string[];
@@ -301,12 +367,12 @@ const UNSAFE_MODEL_PROMPT = /\b(show|render|display|write|add|spell)\b[^.]{0,30}
  * the decision flagged to ops. Claude does not guess: a scene with no usable
  * model is flagged and goes to a person; it is never turned into a still photo.
  */
-async function routeScenes(brief: Brief, scenes: SceneDraft[], assets: Asset[], previous: SceneRow[] | null): Promise<RoutedScene[]> {
+async function routeScenes(brief: Brief, scenes: (SceneDraft & { detail_text?: string | null })[], assets: Asset[], previous: SceneRow[] | null): Promise<RoutedScene[]> {
   const registry = await getRegistry();
   const usable = usableModels(registry);
   const pins = await getPins();
   const assetMap = new Map(assets.map((a) => [a.id, a]));
-  const out: RoutedScene[] = scenes.map((s, i) => ({ ...s, scene_order: i + 1, model_id: null, fallback_model_ids: [], model_prompt: null, route_flag: null, est_credits: 0, reused_from_scene_id: null, clip_path: null, decision: null }));
+  const out: RoutedScene[] = scenes.map((s, i) => ({ ...s, detail_text: s.detail_text ?? null, scene_order: i + 1, model_id: null, fallback_model_ids: [], model_prompt: null, route_flag: null, est_credits: 0, reused_from_scene_id: null, clip_path: null, decision: null }));
   const tagsFor = (s: SceneDraft) => {
     const a = assetMap.get(s.background_asset_id);
     return sceneRouterTags({ shotType: s.shot_type, area: a?.area, angle: a?.angle, facesVisible: a?.faces_visible, motionTags: a?.motion_tags, subjectDescription: s.subject_description, motionPrompt: s.motion_prompt });
@@ -457,12 +523,12 @@ async function persistVersion(input: {
       await t.query(
         `INSERT INTO scenes (id, storyboard_version_id, scene_order, role, duration_s, background_asset_id, treatment, shot_type,
            motion_prompt, model_prompt, subject_description, model_id, fallback_model_ids, route_flag, render_status, clip_path, reused_from_scene_id,
-           voiceover, on_screen_text, est_credits)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+           voiceover, on_screen_text, est_credits, detail_kind, detail_text)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
         [
           sceneId, versionId, r.scene_order, r.role, r.duration_s, r.background_asset_id, r.treatment, r.shot_type,
           r.motion_prompt, r.model_prompt, r.subject_description, r.model_id, json(r.fallback_model_ids), r.route_flag,
-          r.clip_path ? "done" : "pending", r.clip_path, r.reused_from_scene_id, r.voiceover, r.on_screen_text, r.est_credits,
+          r.clip_path ? "done" : "pending", r.clip_path, r.reused_from_scene_id, r.voiceover, r.on_screen_text, r.est_credits, r.detail_kind ?? "none", r.detail_text ?? null,
         ],
       );
       if (r.decision) {
@@ -493,7 +559,7 @@ async function generateStoryboardImpl(projectId: string, actor: string): Promise
   const assets = await eligibleAssetSummaries(p.business_id);
   const concept = p.concept_id ? await maybe<{ suggested_asset_ids: string[] }>("SELECT suggested_asset_ids FROM concepts WHERE id = $1", [p.concept_id]) : null;
   const suggestedAssetIds = concept?.suggested_asset_ids ?? [];
-  const built = await buildDraft(p, p.improved_brief, (feedback) => ai.draftStoryboard({ brief: p.improved_brief!, business, assets, suggestedAssetIds, feedback }));
+  const built = await buildDraft(p, p.improved_brief, (feedback) => ai.draftStoryboard({ brief: p.improved_brief!, business, assets, suggestedAssetIds, feedback, context: ideaContextFor(p) }));
   const routed = await routeScenes(p.improved_brief, built.draft.scenes, await getAssets(p.business_id), null);
   if (built.draft.title) await q("UPDATE projects SET title = $2 WHERE id = $1 AND origin <> 'manual'", [projectId, built.draft.title.slice(0, 80)]);
   return persistVersion({ project: p, source: "generated", changeNote: "First draft", parent: null, draft: built.draft, routed, warnings: built.warnings, caption: built.caption, actor, state: "draft" });
@@ -522,7 +588,7 @@ async function reviseByChatImpl(projectId: string, businessId: string, actor: st
   const assets = await eligibleAssetSummaries(p.business_id);
   let note = "";
   const built = await buildDraft(p, p.improved_brief!, async (feedback) => {
-    const r = await ai.reviseStoryboard({ brief: p.improved_brief!, business, assets, current, instruction: instruction.slice(0, 1000), feedback });
+    const r = await ai.reviseStoryboard({ brief: p.improved_brief!, business, assets, current, instruction: instruction.slice(0, 1000), feedback, context: ideaContextFor(p) });
     note = r.change_note;
     return r;
   });

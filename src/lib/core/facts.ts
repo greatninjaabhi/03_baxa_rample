@@ -120,6 +120,9 @@ export interface ProfileLike {
   services: ServiceItem[];
   address: string;
   booking_link: string;
+  /** v4 (Q17, AM4-14): optional business hours and an owner-written call to action. */
+  hours?: string;
+  cta_text?: string;
 }
 
 /** A promotion is usable only while active and inside its dates (FR-31.6). */
@@ -137,6 +140,8 @@ export interface FactSourceInput {
   /** Manual Mode only: the owner's prompt and clarifying answer. */
   ownerPrompt?: string | null;
   clarifyingAnswer?: string | null;
+  /** v4 (AM4-15): calendar items inside their window: their text and every date they cover. */
+  calendar?: { text: string; dates: string[] }[];
 }
 
 export type FactSources = Set<string>;
@@ -177,6 +182,17 @@ export function buildFactSources(input: FactSourceInput): FactSources {
     if (start) s.add(key({ kind: "date", value: start }));
     const end = promo.end_date ? dateToMonthDay(promo.end_date) : null;
     if (end) s.add(key({ kind: "date", value: end }));
+  }
+  addText(p.hours);
+  addText(p.cta_text);
+  for (const c of input.calendar ?? []) {
+    // A holiday can be named freely, but a date must come from the item.
+    addText(c.text);
+    for (const d of c.dates) {
+      const md = dateToMonthDay(d);
+      if (md) s.add(key({ kind: "date", value: md }));
+      s.add(key({ kind: "weekday", value: weekdayOf(d) }));
+    }
   }
   addText(input.ownerPrompt);
   addText(input.clarifyingAnswer);
