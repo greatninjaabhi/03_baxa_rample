@@ -1,5 +1,6 @@
 import { addPromotionAction, endPromotionAction, saveCaptionPrefsAction, saveProfileAction, saveTextStyleAction, saveVoiceAction } from "../actions";
 import { TextStyleForm } from "@/components/TextStyleForm";
+import { ServicesEditor } from "@/components/ServicesEditor";
 import { normalizeCaptionStyle } from "@/lib/core/caption-style";
 import { normalizeCaptionPrefs } from "@/lib/core/caption-prefs";
 import { deriveCta } from "@/lib/core/brief";
@@ -55,8 +56,8 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
           <p className="small muted">Without one, Rample uses your booking link, then your phone, then your address. It never adds words like &quot;today&quot;, since a video can post days after it is made. Prices or times you write here must come from your profile or a promotion.</p>
         </div>
         <div>
-          <label htmlFor="services">Services and prices (one per line: Service | price)</label>
-          <textarea id="services" name="services" defaultValue={b.services.map((x) => `${x.name} | ${x.price}`).join("\n")} placeholder={"Fade | 30\nBeard trim | 15"} />
+          <label>Services and prices</label>
+          <ServicesEditor initial={b.services} />
         </div>
         <div>
           <label htmlFor="extra_facts">Other facts videos may state (hours, specialties)</label>

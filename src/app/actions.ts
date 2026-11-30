@@ -76,11 +76,11 @@ export async function loginAction(f: FormData) {
 export async function saveProfileAction(f: FormData) {
   const { user, businessId } = await requireUser();
   await act("/profile", async () => {
-    const services = s(f, "services")
-      .split("\n")
-      .map((l) => l.split("|").map((x) => x.trim()))
-      .filter(([name]) => name)
-      .map(([name, price]) => ({ name: name.slice(0, 80), price: (price ?? "").replace(/^\$/, "").slice(0, 20) }));
+    const prices = f.getAll("service_price").map((x) => String(x).trim());
+    const services = f.getAll("service_name")
+      .map((n, i) => ({ name: String(n).trim(), price: prices[i] ?? "" }))
+      .filter((x) => x.name)
+      .map((x) => ({ name: x.name.slice(0, 80), price: x.price.replace(/^\$/, "").slice(0, 20) }));
     const colors = s(f, "brand_colors").split(/[\s,]+/).filter((c) => /^#?[0-9a-f]{3,8}$/i.test(c)).slice(0, 5);
     const link = s(f, "booking_link");
     if (link && !/^https?:\/\//i.test(link)) throw new UserError("The booking link must start with http:// or https://");
