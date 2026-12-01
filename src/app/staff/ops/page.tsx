@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { globalAutopostAction, gradeAction, revokeAutopostAction, tickNowAction } from "../../actions";
 import { Flash } from "@/components/Flash";
 import { Submit } from "@/components/Submit";
 import { requireSignedIn } from "@/lib/server/auth";
@@ -11,6 +10,7 @@ import { fmtDate } from "@/lib/server/views";
 import { getEmailTransport } from "@/lib/server/email";
 import { elevenLabsConfigured } from "@/lib/server/voice/elevenlabs";
 import { Page } from "@/components/Page";
+import { Form } from "@/components/Form";
 
 export default async function Ops({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   await requireSignedIn();
@@ -47,7 +47,7 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
       <Flash searchParams={await searchParams} />
       <div className="card row">
         <span>Modes: AI <strong>{config.aiMode}</strong> · media <strong>live{process.env.HIGGSFIELD_API_KEY ? "" : " (HIGGSFIELD_API_KEY missing)"}</strong> · Instagram <strong>{config.socialMode}</strong></span>
-        <form action={tickNowAction}><Submit>Run job tick now</Submit></form>
+        <Form action="tickNowAction"><Submit>Run job tick now</Submit></Form>
       </div>
       <div className="grid">
         <div className="card"><h3>Router accuracy (live)</h3><p>{acc.rate === null ? "No grades yet" : `${acc.rate}%`} <span className="muted small">{acc.graded} graded · target 85%</span></p></div>
@@ -58,11 +58,11 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
       </div>
 
       <h2>Auto-post switches</h2>
-      <form action={globalAutopostAction} className="card row">
+      <Form action="globalAutopostAction" className="card row">
         <input type="hidden" name="enabled" value={meta.autopost_global_enabled ? "false" : "true"} />
         <span>Auto-post is <strong>{meta.autopost_global_enabled ? "on" : "off"}</strong> globally. While off, every run is treated as Review first.</span>
         <Submit className={meta.autopost_global_enabled ? "danger" : "primary"}>{meta.autopost_global_enabled ? "Switch off globally" : "Switch on globally"}</Submit>
-      </form>
+      </Form>
       <div className="card">
         <table>
           <thead><tr><th>Business</th><th>Setting</th><th>Auto-post</th><th></th></tr></thead>
@@ -71,7 +71,7 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
               <td>{b.name || "(unnamed)"}{b.paused && <span className="badge warn"> paused</span>}</td>
               <td>{b.automatic_mode_setting.replace(/_/g, " ")}</td>
               <td>{b.autopost_revoked ? <span className="badge bad">revoked</span> : "allowed"}</td>
-              <td><form action={revokeAutopostAction}><input type="hidden" name="business_id" value={b.id} /><input type="hidden" name="revoked" value={b.autopost_revoked ? "false" : "true"} /><Submit>{b.autopost_revoked ? "Restore Auto-post" : "Revoke Auto-post"}</Submit></form></td>
+              <td><Form action="revokeAutopostAction"><input type="hidden" name="business_id" value={b.id} /><input type="hidden" name="revoked" value={b.autopost_revoked ? "false" : "true"} /><Submit>{b.autopost_revoked ? "Restore Auto-post" : "Revoke Auto-post"}</Submit></Form></td>
             </tr>
           ))}</tbody>
         </table>
@@ -85,8 +85,8 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
               <td className="small">{fmtDate(d.created_at)}</td><td>{d.title}</td><td>{d.model_id ?? "no model"}</td><td className="small">{d.flag_reason}<div className="muted">{d.reason}</div></td>
               <td>{d.grade ?? (
                 <div className="row">
-                  <form action={gradeAction}><input type="hidden" name="decision_id" value={d.id} /><input type="hidden" name="grade" value="agree" /><input type="hidden" name="back" value="/staff/ops" /><Submit>Agree</Submit></form>
-                  <form action={gradeAction}><input type="hidden" name="decision_id" value={d.id} /><input type="hidden" name="grade" value="disagree" /><input type="hidden" name="back" value="/staff/ops" /><Submit>Disagree</Submit></form>
+                  <Form action="gradeAction"><input type="hidden" name="decision_id" value={d.id} /><input type="hidden" name="grade" value="agree" /><input type="hidden" name="back" value="/staff/ops" /><Submit>Agree</Submit></Form>
+                  <Form action="gradeAction"><input type="hidden" name="decision_id" value={d.id} /><input type="hidden" name="grade" value="disagree" /><input type="hidden" name="back" value="/staff/ops" /><Submit>Disagree</Submit></Form>
                 </div>
               )}</td>
             </tr>

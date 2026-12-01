@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { bulkAssetsAction, deleteAssetAction, retagAssetAction, updateAssetAction } from "../actions";
 import { BulkPhotoBar } from "@/components/BulkPhotoBar";
 import { Flash } from "@/components/Flash";
 import { UploadPhotos } from "@/components/UploadPhotos";
@@ -10,6 +9,7 @@ import { requireUser } from "@/lib/server/auth";
 import { getAssets, getBusiness, getLibraryStatus } from "@/lib/server/repo";
 import { thumbUrl } from "@/lib/server/views";
 import { Page } from "@/components/Page";
+import { Form } from "@/components/Form";
 
 export default async function Onboarding({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { businessId } = await requireUser();
@@ -40,7 +40,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
       <UploadPhotos minShortSide={LIMITS.minPhotoShortSide} />
 
       <h2>Your photos ({assets.length}{disabledCount ? `, ${disabledCount} disabled` : ""})</h2>
-      <BulkPhotoBar formId="bulk-photos" action={bulkAssetsAction} total={assets.length} />
+      <BulkPhotoBar formId="bulk-photos" action="bulkAssetsAction" total={assets.length} />
       <div className="grid">
         {assets.map((a) => {
           const e = photoEligibility(a);
@@ -60,7 +60,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
               </div>
               <details style={{ marginTop: 6 }}>
                 <summary className="small">Edit</summary>
-                <form action={updateAssetAction} className="stack" style={{ marginTop: 6 }}>
+                <Form action="updateAssetAction" className="stack" style={{ marginTop: 6 }}>
                   <input type="hidden" name="id" value={a.id} />
                   <select name="area" defaultValue={a.area ?? ""}>
                     {AREAS.map((x) => <option key={x} value={x}>{x.replace(/_/g, " ")}</option>)}
@@ -68,10 +68,10 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
                   <label className="row small"><input type="checkbox" name="customer_face" defaultChecked={a.customer_face} /> Shows a customer&apos;s face</label>
                   <label className="row small"><input type="checkbox" name="consent" defaultChecked={a.consent} /> Customer consented</label>
                   <Submit>Save</Submit>
-                </form>
+                </Form>
                 <div className="row" style={{ marginTop: 6 }}>
-                  {a.tag_status === "failed" && <form action={retagAssetAction}><input type="hidden" name="id" value={a.id} /><Submit>Retry tagging</Submit></form>}
-                  <form action={deleteAssetAction}><input type="hidden" name="id" value={a.id} /><Submit className="danger" confirm="Delete this photo?">Delete</Submit></form>
+                  {a.tag_status === "failed" && <Form action="retagAssetAction"><input type="hidden" name="id" value={a.id} /><Submit>Retry tagging</Submit></Form>}
+                  <Form action="deleteAssetAction"><input type="hidden" name="id" value={a.id} /><Submit className="danger" confirm="Delete this photo?">Delete</Submit></Form>
                 </div>
               </details>
             </div>

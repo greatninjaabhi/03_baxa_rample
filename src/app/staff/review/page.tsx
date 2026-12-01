@@ -1,4 +1,3 @@
-import { rejectProjectAction, reviewerApproveAction, reviewerRejectAction, sendBackAction, technicalDecisionAction } from "../../actions";
 import { Flash } from "@/components/Flash";
 import { Submit } from "@/components/Submit";
 import { validatePick } from "@/lib/core/router-rules";
@@ -11,6 +10,7 @@ import { getRegistry } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
 import { fmtDate, thumbUrl } from "@/lib/server/views";
 import { Page } from "@/components/Page";
+import { Form } from "@/components/Form";
 
 type VideoRow = FinalVideo & { title: string; business_name: string; origin: string; facts_used: string[] | null; reason_tech: unknown };
 
@@ -106,26 +106,26 @@ export default async function ReviewTab({ searchParams }: { searchParams: Promis
             <div className="row"><strong>{v.business_name}</strong> · {v.title} <span className="muted small">{fmtDate(v.created_at)}</span></div>
             <VideoPanel v={v} />
             <div className="row">
-              <form action={reviewerApproveAction} className="row">
+              <Form action="reviewerApproveAction" className="row">
                 <input type="hidden" name="final_video_id" value={v.id} />
                 <input type="text" name="notes" placeholder="Notes (optional)" />
                 <Submit className="primary">Approve</Submit>
-              </form>
-              <form action={reviewerRejectAction} className="row">
+              </Form>
+              <Form action="reviewerRejectAction" className="row">
                 <input type="hidden" name="final_video_id" value={v.id} />
                 <input type="text" name="notes" placeholder="Why reject?" required />
                 <Submit className="danger">Reject</Submit>
-              </form>
+              </Form>
             </div>
             {scenes.length > 0 && (
-              <form action={sendBackAction} className="row small">
+              <Form action="sendBackAction" className="row small">
                 <input type="hidden" name="final_video_id" value={v.id} />
                 <span>Send a scene back:</span>
                 <select name="scene_id">{scenes.map((s) => <option key={s.id} value={s.id}>Scene {s.scene_order} ({name(s.model_id)})</option>)}</select>
                 <select name="model_id">{registry.filter((m) => validatePick(m.model_id, scenes[0], registry).ok).map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
                 <input type="text" name="notes" placeholder="What is wrong?" />
                 <Submit>Re-render on this model</Submit>
-              </form>
+              </Form>
             )}
           </div>
         );
@@ -149,13 +149,13 @@ export default async function ReviewTab({ searchParams }: { searchParams: Promis
             </div>
             <div className="row">
               {jobs.length < 3 && options.length > 0 && (
-                <form action={sendBackAction} className="row">
+                <Form action="sendBackAction" className="row">
                   <input type="hidden" name="scene_id" value={s.id} />
                   <select name="model_id">{options.map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
                   <Submit>Re-render</Submit>
-                </form>
+                </Form>
               )}
-              <form action={rejectProjectAction} className="row"><input type="hidden" name="project_id" value={s.project_id} /><input type="text" name="notes" placeholder="Reason" /><Submit className="danger">Stop this video</Submit></form>
+              <Form action="rejectProjectAction" className="row"><input type="hidden" name="project_id" value={s.project_id} /><input type="text" name="notes" placeholder="Reason" /><Submit className="danger">Stop this video</Submit></Form>
             </div>
           </div>
         );
@@ -171,8 +171,8 @@ export default async function ReviewTab({ searchParams }: { searchParams: Promis
           </div>
           <VideoPanel v={v} />
           <div className="row">
-            <form action={technicalDecisionAction} className="row"><input type="hidden" name="final_video_id" value={v.id} /><input type="hidden" name="decision" value="approve" /><Submit className="primary">Approve anyway</Submit></form>
-            <form action={technicalDecisionAction} className="row"><input type="hidden" name="final_video_id" value={v.id} /><input type="hidden" name="decision" value="reject" /><input type="text" name="notes" placeholder="Reason" /><Submit className="danger">Reject</Submit></form>
+            <Form action="technicalDecisionAction" className="row"><input type="hidden" name="final_video_id" value={v.id} /><input type="hidden" name="decision" value="approve" /><Submit className="primary">Approve anyway</Submit></Form>
+            <Form action="technicalDecisionAction" className="row"><input type="hidden" name="final_video_id" value={v.id} /><input type="hidden" name="decision" value="reject" /><input type="text" name="notes" placeholder="Reason" /><Submit className="danger">Reject</Submit></Form>
           </div>
         </div>
       ))}
@@ -185,7 +185,7 @@ export default async function ReviewTab({ searchParams }: { searchParams: Promis
             <strong>What happened:</strong> {p.failure_reason || "this video stopped and could not finish on its own"}.{" "}
             <strong>What to do:</strong> open it to see the details, or stop it so a new video can be made.
           </div>
-          <form action={rejectProjectAction} className="row"><input type="hidden" name="project_id" value={p.id} /><input type="text" name="notes" placeholder="Reason" /><Submit className="danger">Stop this video</Submit></form>
+          <Form action="rejectProjectAction" className="row"><input type="hidden" name="project_id" value={p.id} /><input type="text" name="notes" placeholder="Reason" /><Submit className="danger">Stop this video</Submit></Form>
         </div>
       ))}
     </Page>

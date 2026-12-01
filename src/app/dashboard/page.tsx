@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { pickIdeaAction, suggestIdeasAction } from "../actions";
 import { CreateForm } from "@/components/CreateForm";
 import { Flash } from "@/components/Flash";
 import { Icon } from "@/components/Icon";
@@ -12,6 +11,7 @@ import { q } from "@/lib/server/db";
 import type { ConceptRow } from "@/lib/server/pipeline/concepts";
 import { getAssets, getLibraryStatus, getPromotions, liveConnection } from "@/lib/server/repo";
 import { fmtDate, notifications, thumbUrl } from "@/lib/server/views";
+import { Form } from "@/components/Form";
 
 // "Create & post automatically" writes the brief and storyboard in the request.
 export const maxDuration = 300;
@@ -79,7 +79,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <section className="card stack" id="ideas" aria-labelledby="ideas-title">
             <h3 id="ideas-title">Need an idea?</h3>
             <p className="muted small">Three ideas built from your profile, promotions, and photos. Picking one opens an editable brief.</p>
-            <form action={suggestIdeasAction}><Submit className="block"><Icon name="sparkle" size="sm" /> Suggest ideas</Submit></form>
+            <Form action="suggestIdeasAction"><Submit className="block"><Icon name="sparkle" size="sm" /> Suggest ideas</Submit></Form>
           </section>
 
           {notes.length > 0 && (
@@ -110,7 +110,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   ))}
                 </div>
                 {c.picked ? <span className="badge good">Picked</span> : (
-                  <form action={pickIdeaAction}><input type="hidden" name="concept_id" value={c.id} /><Submit className="primary block">Use this idea</Submit></form>
+                  <Form action="pickIdeaAction"><input type="hidden" name="concept_id" value={c.id} /><Submit className="primary block">Use this idea</Submit></Form>
                 )}
               </div>
             ))}

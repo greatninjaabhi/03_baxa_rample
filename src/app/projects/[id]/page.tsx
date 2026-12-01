@@ -1,22 +1,4 @@
 import Link from "next/link";
-import {
-  answerQuestionAction,
-  captionAction,
-  deleteProjectAction,
-  editBriefAction,
-  exportAction,
-  feedbackAction,
-  generateStoryboardAction,
-  postManualAction,
-  reviseChatAction,
-  approvePlanAction,
-  continueManuallyAction,
-  regenerateCaptionAction,
-  restyleAction,
-  retryPostAction,
-  retryPrepareAction,
-  retryVoiceAction,
-} from "../../actions";
 import { normalizeCaptionStyle, PRESETS } from "@/lib/core/caption-style";
 import { ApproveGate } from "@/components/ApproveGate";
 import { AutoRefresh } from "@/components/AutoRefresh";
@@ -33,6 +15,7 @@ import { getAssets, getBusiness, getRegistry } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
 import { fmtUsd, projectCosts } from "@/lib/server/usage";
 import { badgeClass, fmtDate, STATUS_LABEL, thumbUrl } from "@/lib/server/views";
+import { Form } from "@/components/Form";
 
 // Approving runs the render driver after the response (see approveAction), within this limit.
 export const maxDuration = 300;
@@ -115,10 +98,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   };
   const isPosted = fv?.publish_state === "posted";
   const deleteForm = (label = "Delete", cls = "danger sm") => (
-    <form action={deleteProjectAction}>
+    <Form action="deleteProjectAction">
       <input type="hidden" name="project_id" value={id} />
       <Submit className={cls} confirm="Delete this whole project? In-flight renders are cancelled where the provider allows it.">{label}</Submit>
-    </form>
+    </Form>
   );
   const actions =
     stage === "manual" ? <><span className="btn blue sm" aria-hidden="true"><Icon name="pencil" size="sm" /> Manual mode</span>{deleteForm()}</>
@@ -151,13 +134,13 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     <>
       {fv.held_reason && <div className="alert warn">{fv.publish_state === "held" || fv.publish_state === "awaiting_approval" ? "Held: " : ""}{fv.held_reason}</div>}
       {fv.voice_status === "failed" && (
-        <form action={retryVoiceAction} className="alert error stack">
+        <Form action="retryVoiceAction" className="alert error stack">
           <input type="hidden" name="project_id" value={id} />
           <span><strong>The voiceover could not be generated.</strong> {fv.voice_detail}</span>
           {changeable && <div><Submit>Retry voiceover</Submit></div>}
-        </form>
+        </Form>
       )}
-      {fv.voice_status === "builtin" && <div className="small alert warn">This video uses the basic built-in voice. {changeable && <span>Connect ElevenLabs, then <form action={retryVoiceAction} className="inline"><input type="hidden" name="project_id" value={id} /><button type="submit" className="ghost sm">retry the voiceover</button></form>.</span>}</div>}
+      {fv.voice_status === "builtin" && <div className="small alert warn">This video uses the basic built-in voice. {changeable && <span>Connect ElevenLabs, then <Form action="retryVoiceAction" className="inline"><input type="hidden" name="project_id" value={id} /><button type="submit" className="ghost sm">retry the voiceover</button></Form>.</span>}</div>}
       {fv.qa_verdict && fv.qa_verdict !== "skipped" && (
         <p className="small">Visual check: <span className={badgeClass(fv.qa_verdict === "pass" ? "passed" : fv.qa_verdict === "borderline" ? "borderline" : "failed")}>{fv.qa_verdict}</span> <span className="muted">{fv.qa_detail}</span>
           {p.origin !== "auto" && fv.qa_verdict !== "pass" && <span className="muted"> (a warning only: watch the video before posting)</span>}
@@ -169,7 +152,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   );
 
   const feedbackForm = fv && !feedback && technicalOk && (
-    <form action={feedbackAction} className="card stack">
+    <Form action="feedbackAction" className="card stack">
       <input type="hidden" name="final_video_id" value={fv.id} />
       <input type="hidden" name="back" value={back} />
       <strong>{fv.publish_state === "awaiting_approval" ? "Approve this video for posting?" : "How did this video turn out?"}</strong>
@@ -184,7 +167,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       </div>
       {p.origin === "auto" && <label className="row" style={{ fontWeight: 400 }}><input type="checkbox" name="redo" /> Ask for a redo</label>}
       <Submit className="primary">Submit</Submit>
-    </form>
+    </Form>
   );
   const feedbackCard = feedback && (
     <div className="card small">
@@ -213,7 +196,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   );
 
   const downloadForm = fv && fv.file_path && (
-    <form action={exportAction}><input type="hidden" name="final_video_id" value={fv.id} /><Submit><Icon name="download" size="sm" /> Download</Submit></form>
+    <Form action="exportAction"><input type="hidden" name="final_video_id" value={fv.id} /><Submit><Icon name="download" size="sm" /> Download</Submit></Form>
   );
 
   const briefSummary = brief && (
@@ -242,14 +225,14 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             <>
               {p.brief_warnings.length > 0 && <div className="alert warn">{p.brief_warnings.map((w) => <div key={w}>{w}</div>)}</div>}
               {p.clarifying_question && (
-                <form action={answerQuestionAction} className="card stack">
+                <Form action="answerQuestionAction" className="card stack">
                   <input type="hidden" name="project_id" value={id} />
                   <label htmlFor="answer">One question: {p.clarifying_question}</label>
                   <input id="answer" name="answer" type="text" placeholder="Your answer (leave blank to skip)" />
                   <Submit>Answer</Submit>
-                </form>
+                </Form>
               )}
-              <form action={editBriefAction} className="stack">
+              <Form action="editBriefAction" className="stack">
                 <input type="hidden" name="project_id" value={id} />
                 <div className="two">
                   <div><label htmlFor="goal">Goal</label><input id="goal" name="goal" type="text" defaultValue={brief.goal} /></div>
@@ -262,7 +245,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   <div><label htmlFor="must">Must-include facts (one per line)</label><textarea id="must" name="must_include_facts" defaultValue={brief.must_include_facts.join("\n")} /></div>
                 </div>
                 <div className="row"><Submit>Save brief</Submit></div>
-              </form>
+              </Form>
             </>
           )}
         </div>
@@ -271,10 +254,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             <h3>Next: the storyboard</h3>
             <p className="small muted">Rample turns the brief into shots with a voiceover. You review each shot in Manual mode; nothing is rendered until you approve.</p>
             {brief && (
-              <form action={generateStoryboardAction}>
+              <Form action="generateStoryboardAction">
                 <input type="hidden" name="project_id" value={id} />
                 <Submit className="primary block"><Icon name="sparkle" size="sm" /> Draft storyboard</Submit>
-              </form>
+              </Form>
             )}
           </div>
         </div>
@@ -289,12 +272,12 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       <div className="split narrow-side">
         <div>
           {awaitingPlan ? (
-            <form action={approvePlanAction} className="banner warn">
+            <Form action="approvePlanAction" className="banner warn">
               <input type="hidden" name="project_id" value={id} />
               <span className="banner-icon"><Icon name="warning" /></span>
               <div><strong>This automatic video is waiting for you.</strong><p>Check the shots below; approving starts rendering. The plan expires 3 days after it was made.</p></div>
               <Submit className="primary" confirm="Approve this plan and start rendering?">Approve the plan</Submit>
-            </form>
+            </Form>
           ) : notLatest ? (
             <div className="banner warn">
               <span className="banner-icon"><Icon name="clock" /></span>
@@ -348,14 +331,14 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             <div className="card-head"><h3>Whole voiceover</h3><span className="small muted"><Icon name="pencil" size="sm" /> {editable ? "Edit per shot, or describe a change" : "Read-only"}</span></div>
             <div className="voice-box">{voiceText || <span className="muted">No voiceover lines.</span>}</div>
             {editable && (
-              <form action={reviseChatAction} style={{ marginTop: 14 }}>
+              <Form action="reviseChatAction" style={{ marginTop: 14 }}>
                 <input type="hidden" name="project_id" value={id} />
                 <label htmlFor="instruction"><span className="pill-ai"><Icon name="sparkle" size="sm" /> Edit with AI</span></label>
                 <div className="input-send">
                   <input id="instruction" name="instruction" type="text" placeholder="e.g. make it shorter, open on the storefront, friendlier voiceover" required />
                   <Submit className="primary"><Icon name="send" size="sm" /> Revise</Submit>
                 </div>
-              </form>
+              </Form>
             )}
           </div>
 
@@ -504,14 +487,14 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               {canPostManual ? (
                 <>
                   <p>Looks good. We’ll post it to Instagram Reels with the AI-generated label.</p>
-                  <form action={postManualAction} className="stack">
+                  <Form action="postManualAction" className="stack">
                     <input type="hidden" name="final_video_id" value={fv.id} />
                     <input type="hidden" name="back" value={back} />
                     {fv.voice_status === "failed" && !fv.voice_confirmed_by && <label className="small"><input type="checkbox" name="confirm_no_voice" /> Post it without a voiceover</label>}
                     <Submit className="primary block" confirm={fv.voice_status === "failed" ? "This video has no voiceover. Post it to Instagram anyway, with the AI-generated label?" : "Post this video to your Instagram account with the AI-generated label?"}>
                       <Icon name="check" size="sm" /> Approve &amp; post
                     </Submit>
-                  </form>
+                  </Form>
                 </>
               ) : approvalInChoice ? (
                 <>
@@ -542,7 +525,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         <div className="two">
           <div>
             {fv.publish_state !== "posted" && technicalOk ? (
-              <form action={captionAction} className="card stack">
+              <Form action="captionAction" className="card stack">
                 <input type="hidden" name="final_video_id" value={fv.id} />
                 <input type="hidden" name="back" value={back} />
                 <label htmlFor="caption">Caption</label>
@@ -550,24 +533,24 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                 <label htmlFor="hashtags">Hashtags</label>
                 <input id="hashtags" name="hashtags" type="text" defaultValue={fv.hashtags.join(" ")} />
                 <Submit>Save caption</Submit>
-              </form>
+              </Form>
             ) : (
               <div className="card small"><strong>Caption</strong><p>{fv.caption}</p><p className="muted">{fv.hashtags.join(" ")}</p></div>
             )}
             {fv.publish_state !== "posted" && (
-              <form action={regenerateCaptionAction} className="card stack small">
+              <Form action="regenerateCaptionAction" className="card stack small">
                 <input type="hidden" name="project_id" value={id} />
                 <strong>Regenerate caption</strong>
                 <input name="instruction" type="text" maxLength={200} placeholder="Optional: shorter, more playful, mention the weekend" />
                 <Submit><Icon name="sparkle" size="sm" /> Write a new caption</Submit>
-              </form>
+              </Form>
             )}
           </div>
           <div>
             {!approvalInChoice && feedbackForm}
             {feedbackCard}
             {changeable && (
-              <form action={restyleAction} className="card stack small">
+              <Form action="restyleAction" className="card stack small">
                 <input type="hidden" name="project_id" value={id} />
                 <strong>Restyle the text</strong>
                 <span className="muted">Re-assembles from the clips you already have: no new renders and no extra voice cost.</span>
@@ -582,7 +565,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   </select>
                   <Submit>Re-assemble</Submit>
                 </div>
-              </form>
+              </Form>
             )}
             {checksDetails}
           </div>
@@ -621,11 +604,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                 <div className="platform-error"><Icon name="warning" size="sm" /><span>{publishJob.error ?? "Instagram did not accept the post."} Reconnect your account if your login expired, then retry. Retrying does not render anything new.</span></div>
                 <div className="row" style={{ marginTop: 14 }}>
                   <a className="btn primary" href="/api/instagram/connect"><Icon name="link" size="sm" /> Reconnect Instagram</a>
-                  <form action={retryPostAction}>
+                  <Form action="retryPostAction">
                     <input type="hidden" name="final_video_id" value={fv.id} />
                     <input type="hidden" name="back" value={back} />
                     <Submit className="outline"><Icon name="refresh" size="sm" /> Retry</Submit>
-                  </form>
+                  </Form>
                 </div>
               </>
             )}
@@ -743,15 +726,15 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       {(prepFailed || prepStalled) && (
         <div className="row" style={{ marginBottom: 14 }}>
           {prepStalled && <span className="small muted">This is taking longer than expected.</span>}
-          <form action={retryPrepareAction}>
+          <Form action="retryPrepareAction">
             <input type="hidden" name="project_id" value={id} />
             <Submit className="primary sm">Try again</Submit>
-          </form>
+          </Form>
           {p.autopilot && brief && (
-            <form action={continueManuallyAction}>
+            <Form action="continueManuallyAction">
               <input type="hidden" name="project_id" value={id} />
               <Submit className="outline sm">Continue manually</Submit>
-            </form>
+            </Form>
           )}
         </div>
       )}

@@ -114,4 +114,21 @@ describe("Create & post automatically", () => {
     expect(await prepareProject(p.id, businessId, owner.id)).toBe("approved"); // safe to run twice
     expect(await prepareProject("proj_missing", businessId, owner.id)).toBe("gone");
   });
+
+  it("saves a shot's new duration, and rejects an impossible one with the reason", async () => {
+    const p = await sb.createManualProject({ businessId, actor: owner.id, prompt: "Show off the shop" });
+    const v1 = await sb.generateStoryboard(p.id, owner.id);
+    const scenes = await sb.getScenes(v1.id);
+    const second = scenes[1];
+    const v2 = await sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 2, duration_s: 4.5, voiceover: "Fresh cuts all week." }]);
+    expect(v2.version).toBe(v1.version + 1);
+    const saved = (await sb.getScenes(v2.id)).find((s) => s.scene_order === 2)!;
+    expect(Number(saved.duration_s)).toBe(4.5);
+    expect(saved.voiceover).toBe("Fresh cuts all week.");
+    expect(second.id).not.toBe(saved.id);
+    // The hook may last at most 3 s; a long voiceover does not fit a 1 s shot.
+    await expect(sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 1, duration_s: 5 }])).rejects.toThrow(/The hook lasts 5s/);
+    await expect(sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 2, duration_s: 1, voiceover: "one two three four five six seven eight nine ten" }])).rejects.toThrow(/voiceover has 10 words/);
+    expect((await sb.getProject(p.id)).current_version).toBe(v2.version); // nothing half-saved
+  });
 });

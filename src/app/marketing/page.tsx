@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { advanceNowAction, disconnectAction, endSteerAction, makeVideoNowAction, pauseAction, runNowAction, saveAlertsAction, saveAutomationAction, steerAction } from "../actions";
 import { defaultSlots, effectiveSlots, SLOT_WEEKDAYS, ASAP } from "@/lib/core/schedule";
 import { cadenceText } from "@/lib/server/pipeline/automation";
 import { EMAIL_GROUP_LABEL, type EmailGroup } from "@/lib/server/pipeline/notify";
@@ -12,6 +11,7 @@ import { activeSteer, getBusiness, liveConnection, registryMeta } from "@/lib/se
 import { config } from "@/lib/server/config";
 import { badgeClass, fmtDate, STATUS_LABEL } from "@/lib/server/views";
 import { Page } from "@/components/Page";
+import { Form } from "@/components/Form";
 
 // Run-now generates the idea and storyboard in the request, which can take a minute or two.
 export const maxDuration = 300;
@@ -72,10 +72,10 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
         {status.email && <StatusRow label="Alerts" line={status.email} />}
         <p className="small muted">{b.automatic_mode_setting === "off" ? "Turn on Review first or Auto-post below to plan videos." : status.schedule}</p>
         {b.automatic_mode_setting !== "off" && !test && (
-          <form action={makeVideoNowAction} className="row">
+          <Form action="makeVideoNowAction" className="row">
             <Submit confirm="Make a video now? It runs every check, spends real render credits, and posts at the next posting time.">{hasRun ? "Make a video now" : "Make my first video now"}</Submit>
             <span className="small muted">Otherwise the first video is planned for the next posting time.</span>
-          </form>
+          </Form>
         )}
       </section>
 
@@ -86,7 +86,7 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
             <span className={badgeClass(conn.status)}>{conn.status === "connected" ? "Connected" : "Needs reconnect"}</span>
             <span>@{conn.username}</span>
             <a className="btn" href="/api/instagram/connect">Reconnect</a>
-            <form action={disconnectAction}><Submit className="danger" confirm="Disconnect Instagram? Automatic Mode will pause and waiting posts will be held.">Disconnect</Submit></form>
+            <Form action="disconnectAction"><Submit className="danger" confirm="Disconnect Instagram? Automatic Mode will pause and waiting posts will be held.">Disconnect</Submit></Form>
           </div>
         ) : (
           <div className="stack">
@@ -97,7 +97,7 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
         <p className="small muted">Your Instagram token is encrypted on our servers and is never shown in the browser or given to the AI.</p>
       </div>
 
-      <form action={saveAutomationAction} className="card stack">
+      <Form action="saveAutomationAction" className="card stack">
         <h3>Setting</h3>
         <label className="row" style={{ fontWeight: 400 }}><input type="radio" name="setting" value="off" defaultChecked={b.automatic_mode_setting === "off"} /> <strong>Off</strong></label>
         <label className="row" style={{ fontWeight: 400 }}><input type="radio" name="setting" value="review_first" defaultChecked={b.automatic_mode_setting === "review_first"} /> <strong>Review first</strong> · finished videos wait in your suite for your thumbs up before they post.</label>
@@ -150,9 +150,9 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
         </fieldset>
         <p className="small muted">{test ? "Changes apply to the next run, not to videos already rendering." : "Changes apply from the next scheduled run. Turning Automatic Mode off stops videos in progress from posting; switching to Review first holds them for your thumbs up."}</p>
         <Submit className="primary">Save</Submit>
-      </form>
+      </Form>
 
-      <form action={saveAlertsAction} className="card stack" id="alerts">
+      <Form action="saveAlertsAction" className="card stack" id="alerts">
         <h3>Email alerts</h3>
         <p className="small muted">Review first only works if you notice a video is waiting. Rample emails you when something needs you. Links open Rample; you need to sign in.</p>
         <div style={{ maxWidth: 360 }}>
@@ -164,14 +164,14 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
         ))}
         <p className="small muted">At most one email per kind of alert per day.</p>
         <Submit>Save alerts</Submit>
-      </form>
+      </Form>
 
       {b.automatic_mode_setting !== "off" && (
-        <form action={pauseAction} className="card row">
+        <Form action="pauseAction" className="card row">
           <input type="hidden" name="paused" value={b.paused ? "false" : "true"} />
           <span>{b.paused ? "Automatic Mode is paused. Nothing new runs and queued posts are held." : "Automatic Mode is running."}</span>
           <Submit>{b.paused ? "Resume" : "Pause"}</Submit>
-        </form>
+        </Form>
       )}
 
       {test && (
@@ -184,8 +184,8 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
                 : `Runs the full automatic flow right away with your current setting (${b.automatic_mode_setting.replace(/_/g, " ")}): idea, storyboard, render, assembly, then ${b.automatic_mode_setting === "auto_post" ? "posting" : "your thumbs up in the Content Studio"}. Run it as many times as you like.`}
             </p>
             <div className="row">
-              <form action={runNowAction}><Submit className="primary">Run an automatic video now</Submit></form>
-              <form action={advanceNowAction}><Submit>Advance now</Submit></form>
+              <Form action="runNowAction"><Submit className="primary">Run an automatic video now</Submit></Form>
+              <Form action="advanceNowAction"><Submit>Advance now</Submit></Form>
             </div>
             <p className="small muted">Rendering and posting continue in the background. Advance now moves queued work forward immediately instead of waiting for the next scheduled tick.</p>
           </div>
@@ -198,17 +198,17 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
         {steer ? (
           <div className="row">
             <span>Active: <strong>{steer.direction}</strong> until {steer.end_date}</span>
-            <form action={endSteerAction}><Submit>End now</Submit></form>
+            <Form action="endSteerAction"><Submit>End now</Submit></Form>
           </div>
         ) : (
-          <form action={steerAction} className="stack">
+          <Form action="steerAction" className="stack">
             <div><label htmlFor="direction">What should videos talk about?</label><input id="direction" name="direction" type="text" placeholder="our back-to-school sale" maxLength={300} required /></div>
             <div className="two">
               <div><label htmlFor="start_date">Start</label><input id="start_date" name="start_date" type="date" defaultValue={today} /></div>
               <div><label htmlFor="weeks">For how many weeks</label><input id="weeks" name="weeks" type="number" min={1} max={12} defaultValue={2} /></div>
             </div>
             <Submit>Set steer</Submit>
-          </form>
+          </Form>
         )}
       </div>
 

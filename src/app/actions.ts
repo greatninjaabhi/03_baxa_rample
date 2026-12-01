@@ -23,7 +23,7 @@ import { disconnect } from "@/lib/server/pipeline/social";
 import * as sb from "@/lib/server/pipeline/storyboard";
 import * as auto from "@/lib/server/pipeline/automation";
 import { putFile, signedUrl } from "@/lib/server/storage";
-import { WEEKDAYS } from "@/lib/core/vocab";
+import { LIMITS, WEEKDAYS } from "@/lib/core/vocab";
 import { describeUnsupported, validateFacts } from "@/lib/core/facts";
 import { normalizeCaptionStyle, PRESETS, type CaptionStyle } from "@/lib/core/caption-style";
 import { normalizeCaptionPrefs } from "@/lib/core/caption-prefs";
@@ -151,8 +151,10 @@ export async function uploadOnePhotoAction(f: FormData): Promise<{ ok: boolean; 
   }
 }
 
-export async function finishUploadAction(added: number, failed: string[]) {
+export async function finishUploadAction(f: FormData) {
   await requireUser();
+  const added = Number(f.get("added") ?? 0);
+  const failed = f.getAll("failed").map(String);
   revalidatePath("/", "layout");
   if (failed.length) redirect(withParam("/onboarding", "error", `${added} photo(s) added. Some photos were not added. ${failed.join(" ")}`));
   redirect(withParam("/onboarding", "ok", `${added} photo(s) added and tagged.`));
@@ -332,11 +334,17 @@ export async function reviseChatAction(f: FormData) {
   });
 }
 
+/**
+ * "Done editing" on a shot. A rejected edit stays on the shot page with every reason
+ * on its own line (the typed values are kept), instead of landing on another page.
+ */
 export async function reviseInlineAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
-  await act(`/projects/${id}`, async () => {
-    const edit: sb.InlineEdit = { scene_order: Number(s(f, "scene_order")) };
+  const order = Number(s(f, "scene_order"));
+  const shotPage = `/projects/${id}/shots/${order}`;
+  await act(shotPage, async () => {
+    const edit: sb.InlineEdit = { scene_order: order };
     const vo = f.get("voiceover");
     const ost = f.get("on_screen_text");
     const dur = s(f, "duration_s");
@@ -349,8 +357,24 @@ export async function reviseInlineAction(f: FormData) {
     if (dur) edit.duration_s = Number(dur);
     if (bg) edit.background_asset_id = bg;
     if (tr === "animate" || tr === "end_card") edit.treatment = tr;
-    await sb.reviseInline(id, businessId, user.id, [edit]);
+    if (edit.duration_s !== undefined && !Number.isFinite(edit.duration_s)) throw new UserError(`Shot ${order} was not saved: the duration must be a number of seconds.`);
+    try {
+      const v = await sb.reviseInline(id, businessId, user.id, [edit]);
+      return withParam(`/projects/${id}?view=shots`, "ok", `Shot ${order} saved as version ${v.version}.`);
+    } catch (e) {
+      if (e instanceof sb.ValidationFailure) throw new UserError(`Shot ${order} was not saved:\n${e.errors.map((x) => `• ${explainEditError(x)}`).join("\n")}`);
+      throw e;
+    }
   });
+}
+
+/** Adds what to do about the storyboard rules owners hit most when editing a shot. */
+function explainEditError(error: string): string {
+  if (/^The hook lasts/.test(error)) return `${error} The first shot is the hook and must grab attention quickly; set its duration to ${LIMITS.hookMax} seconds or less.`;
+  if (/voiceover has \d+ words/.test(error)) return `${error} Shorten the voiceover or make the shot longer.`;
+  if (/each scene must be/.test(error)) return `${error} Pick a duration from ${LIMITS.sceneMin} to ${LIMITS.sceneMax} seconds.`;
+  if (/^Fact check/.test(error)) return `${error} Only facts from your business profile, promotions or calendar can be stated; add the fact there first or remove it from the text.`;
+  return error;
 }
 
 /** Keeps a project's render moving in the background right after the request answers (see drive.ts). */

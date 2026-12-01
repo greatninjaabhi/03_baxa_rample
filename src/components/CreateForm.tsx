@@ -1,12 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { useFormStatus } from "react-dom";
-import { createVideoAction } from "@/app/actions";
 import { Icon } from "./Icon";
+import { Form, useFormPending } from "@/components/Form";
 
 function Buttons({ acknowledged, disabled }: { acknowledged: boolean; disabled: boolean }) {
-  const { pending } = useFormStatus();
+  const pending = Boolean(useFormPending()?.pending);
   return (
     <div className="form-foot">
       <button type="submit" name="mode" value="manual" className="outline lg" disabled={disabled || pending}>
@@ -23,7 +22,7 @@ function Buttons({ acknowledged, disabled }: { acknowledged: boolean; disabled: 
 export function CreateForm({ photos, disabled, instagram }: { photos: string[]; disabled: boolean; instagram: { connected: boolean; label: string } }) {
   const [ack, setAck] = useState(false);
   return (
-    <form action={createVideoAction} className="card">
+    <Form action="createVideoAction" className="card">
       <div className="field">
         <label htmlFor="title">Project name</label>
         <input id="title" name="title" type="text" maxLength={80} placeholder="e.g. Root touch-up promo (optional)" disabled={disabled} />
@@ -68,6 +67,6 @@ export function CreateForm({ photos, disabled, instagram }: { photos: string[]; 
       <p className={ack ? "form-note good" : "form-note"}>
         {ack ? "Thanks! We will generate your video and post it to Instagram Reels." : "Tick the box to continue automatically, or choose “Edit manually instead”."}
       </p>
-    </form>
+    </Form>
   );
 }

@@ -2,12 +2,13 @@
 // Mass select in the photo library: the checkboxes on each photo card belong to
 // this form through their `form` attribute, so the cards' own edit forms stay separate.
 import { useEffect, useState } from "react";
-import { useFormStatus } from "react-dom";
+import { Form, useFormPending } from "./Form";
+import type { ActionName } from "@/lib/client/run-action";
 
 const selector = (formId: string) => `input[type=checkbox][name=ids][form="${formId}"]`;
 
 function Buttons({ count }: { count: number }) {
-  const { pending } = useFormStatus();
+  const pending = Boolean(useFormPending()?.pending);
   const off = pending || count === 0;
   return (
     <>
@@ -30,7 +31,7 @@ function Buttons({ count }: { count: number }) {
   );
 }
 
-export function BulkPhotoBar({ formId, action, total }: { formId: string; action: (f: FormData) => void | Promise<void>; total: number }) {
+export function BulkPhotoBar({ formId, action, total }: { formId: string; action: ActionName; total: number }) {
   const [count, setCount] = useState(0);
   useEffect(() => {
     const update = () => setCount(document.querySelectorAll(`${selector(formId)}:checked`).length);
@@ -45,13 +46,13 @@ export function BulkPhotoBar({ formId, action, total }: { formId: string; action
   };
   if (!total) return null;
   return (
-    <form id={formId} action={action} className="card row bulk-bar">
+    <Form id={formId} action={action} className="card row bulk-bar">
       <strong>{count ? `${count} selected` : "Select photos"}</strong>
       <button type="button" className="ghost" onClick={() => setAll(true)}>Select all</button>
       <button type="button" className="ghost" onClick={() => setAll(false)} disabled={!count}>Clear</button>
       <span className="bulk-sep" aria-hidden="true" />
       <Buttons count={count} />
       <span className="small muted">Disabled photos stay here but are never used in new videos.</span>
-    </form>
+    </Form>
   );
 }

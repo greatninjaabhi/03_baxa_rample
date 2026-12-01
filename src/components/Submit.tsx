@@ -1,11 +1,15 @@
 "use client";
-import { useFormStatus } from "react-dom";
+import { useRef } from "react";
+import { useFormPending } from "./Form";
 
+/** Submit button with a spinner while its own action runs. Other buttons and pages stay usable. */
 export function Submit({ children, className, confirm }: { children: React.ReactNode; className?: string; confirm?: string }) {
-  const { pending } = useFormStatus();
+  const state = useFormPending();
+  const ref = useRef<HTMLButtonElement>(null);
+  const mine = Boolean(state?.pending && state.submitter === ref.current);
   return (
-    <button type="submit" className={className} disabled={pending} onClick={(e) => { if (confirm && !window.confirm(confirm)) e.preventDefault(); }}>
-      {pending ? "Working…" : children}
+    <button ref={ref} type="submit" className={className} disabled={state?.pending} data-loading={mine ? "" : undefined} aria-busy={mine || undefined} onClick={(e) => { if (confirm && !window.confirm(confirm)) e.preventDefault(); }}>
+      {children}
     </button>
   );
 }

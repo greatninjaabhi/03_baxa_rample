@@ -1,4 +1,3 @@
-import { addCalendarItemAction, deleteCalendarItemAction, muteBuiltinAction, updateCalendarItemAction } from "../actions";
 import { Flash } from "@/components/Flash";
 import { Submit } from "@/components/Submit";
 import { requireUser } from "@/lib/server/auth";
@@ -6,6 +5,7 @@ import { calendarList, upcomingForIdeas } from "@/lib/server/pipeline/calendar";
 import { getBusiness } from "@/lib/server/repo";
 import { localDate } from "@/lib/core/schedule";
 import { Page } from "@/components/Page";
+import { Form } from "@/components/Form";
 
 const KIND_LABEL: Record<string, string> = { event: "Event", holiday: "Holiday", closure: "Closed", note: "Note", season: "Season" };
 
@@ -33,7 +33,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         )}
       </div>
 
-      <form action={editing ? updateCalendarItemAction : addCalendarItemAction} className="card stack" id="add">
+      <Form action={editing ? "updateCalendarItemAction" : "addCalendarItemAction"} className="card stack" id="add">
         <h3>{editing ? `Edit "${editing.title}"` : "Add to your calendar"}</h3>
         {editing && <input type="hidden" name="id" value={editing.id} />}
         <div className="two">
@@ -58,7 +58,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <Submit className="primary">{editing ? "Save" : "Add"}</Submit>
           {editing && <a href="/calendar" className="btn">Cancel</a>}
         </div>
-      </form>
+      </Form>
 
       <h2>Next 90 days</h2>
       <div className="card">
@@ -79,18 +79,18 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <td className="small">{r.used}</td>
                   <td>
                     {r.source === "builtin" ? (
-                      <form action={muteBuiltinAction}>
+                      <Form action="muteBuiltinAction">
                         <input type="hidden" name="builtin_id" value={r.id} />
                         <input type="hidden" name="muted" value={r.muted ? "false" : "true"} />
                         <Submit>{r.muted ? "Unmute" : "Mute"}</Submit>
-                      </form>
+                      </Form>
                     ) : (
                       <div className="row">
                         <a className="btn" href={`/calendar?edit=${r.id}#add`}>Edit</a>
-                        <form action={deleteCalendarItemAction}>
+                        <Form action="deleteCalendarItemAction">
                           <input type="hidden" name="id" value={r.id} />
                           <Submit className="danger" confirm={`Delete "${r.title}"?`}>Delete</Submit>
-                        </form>
+                        </Form>
                       </div>
                     )}
                   </td>

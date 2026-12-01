@@ -1,4 +1,6 @@
 "use client";
+import { Form } from "./Form";
+import type { ActionName } from "@/lib/client/run-action";
 // Video text settings with a live 9:16 preview (PRD v4 AM4-11). The preview reads
 // the same geometry module as both assembly paths, so it matches the output.
 import { useMemo, useState } from "react";
@@ -8,7 +10,7 @@ const PRESET_LABEL: Record<string, string> = { "": "Default (reels safe for deta
 const COLOR_LABEL: Record<string, string> = { light_on_dark: "White on dark box", dark_on_light: "Dark on light box", brand: "Brand color" };
 
 export function TextStyleForm(props: {
-  action: (f: FormData) => void | Promise<void>;
+  action: ActionName;
   initial: CaptionStyle;
   brandColor: string | null;
   photoUrl: string | null;
@@ -61,7 +63,7 @@ export function TextStyleForm(props: {
   );
 
   return (
-    <form action={props.action} className="card stack" id="video-text">
+    <Form action={props.action} className="card stack" id="video-text">
       <h3>Video text</h3>
       <p className="small muted">By default videos show no subtitles. On-screen text shows only important business details, taken from your profile and promotions word for word. Changing this never re-renders clips.</p>
       <div className="two">
@@ -124,6 +126,6 @@ export function TextStyleForm(props: {
           )}
         </div>
       </div>
-    </form>
+    </Form>
   );
 }

@@ -1,14 +1,14 @@
 "use client";
 import { useState } from "react";
-import { approveAction } from "@/app/actions";
 import { Icon } from "./Icon";
 import { Submit } from "./Submit";
+import { Form } from "@/components/Form";
 
 /** Manual mode "Before you post": acknowledge the heads-up, then approve this version to render it. */
 export function ApproveGate({ projectId, version }: { projectId: string; version: number }) {
   const [ack, setAck] = useState(false);
   return (
-    <form action={approveAction} className="stack">
+    <Form action="approveAction" className="stack">
       <input type="hidden" name="project_id" value={projectId} />
       <input type="hidden" name="version" value={version} />
       <div className="heads-up">
@@ -27,6 +27,6 @@ export function ApproveGate({ projectId, version }: { projectId: string; version
       <p className={ack ? "small form-note good" : "small form-note"} style={{ marginTop: 8 }}>
         {ack ? "Approving renders every shot with the best AI video model for it." : "Acknowledge the warning to continue."}
       </p>
-    </form>
+    </Form>
   );
 }

@@ -1,4 +1,3 @@
-import { addPromotionAction, endPromotionAction, saveCaptionPrefsAction, saveProfileAction, saveTextStyleAction, saveVoiceAction } from "../actions";
 import { TextStyleForm } from "@/components/TextStyleForm";
 import { ServicesEditor } from "@/components/ServicesEditor";
 import { normalizeCaptionStyle } from "@/lib/core/caption-style";
@@ -18,6 +17,7 @@ import { todayIso } from "@/lib/server/db";
 import { getBusiness, getPromotions } from "@/lib/server/repo";
 import { thumbUrl } from "@/lib/server/views";
 import { Page } from "@/components/Page";
+import { Form } from "@/components/Form";
 
 export default async function Profile({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { businessId } = await requireUser();
@@ -39,7 +39,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
     <Page section="library" active="profile" crumbs={["Library"]} title="Business profile">
       <p className="muted">Videos and captions only state facts from here and from your active promotions. Rample never invents prices, hours, or offers.</p>
       <Flash searchParams={await searchParams} />
-      <form action={saveProfileAction} className="card stack">
+      <Form action="saveProfileAction" className="card stack">
         <div className="two">
           <div><label htmlFor="name">Business name</label><input id="name" name="name" type="text" defaultValue={b.name} required /></div>
           <div><label htmlFor="business_type">Business type</label><input id="business_type" name="business_type" type="text" defaultValue={b.business_type} placeholder="barbershop, bakery, yoga studio…" required /></div>
@@ -75,12 +75,12 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
           </div>
         </div>
         <Submit className="primary">Save profile</Submit>
-      </form>
+      </Form>
 
       <h2>Video text, caption and voice</h2>
-      <TextStyleForm action={saveTextStyleAction} initial={style} brandColor={b.brand_colors[0] ?? null} photoUrl={photo ? thumbUrl(photo.crop_path) : null} samples={samples} />
+      <TextStyleForm action="saveTextStyleAction" initial={style} brandColor={b.brand_colors[0] ?? null} photoUrl={photo ? thumbUrl(photo.crop_path) : null} samples={samples} />
 
-      <form action={saveCaptionPrefsAction} className="card stack" id="caption">
+      <Form action="saveCaptionPrefsAction" className="card stack" id="caption">
         <h3>Post caption</h3>
         <p className="small muted">The text and hashtags under the video on Instagram. These apply to every new caption, including automatic posts.</p>
         <div className="two">
@@ -104,9 +104,9 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
           <label>Never use these words or phrases (comma separated)<input name="banned" type="text" defaultValue={prefs.banned.join(", ")} placeholder="cheap, best in town" /></label>
         </div>
         <Submit>Save caption preferences</Submit>
-      </form>
+      </Form>
 
-      <form action={saveVoiceAction} className="card stack" id="voice">
+      <Form action="saveVoiceAction" className="card stack" id="voice">
         <h3>Voice</h3>
         {!elevenLabsConfigured() && <p className="small alert warn">ElevenLabs is not connected yet (ELEVENLABS_API_KEY), so videos use the basic built-in voice where the server has one. Samples play once it is connected.</p>}
         <p className="small muted">The voiceover in every video. A change applies from the next video.</p>
@@ -134,7 +134,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
           </label>
         </div>
         <Submit>Use this voice</Submit>
-      </form>
+      </Form>
 
       <h2 id="promotions">Active promotions</h2>
       <p className="muted">Offers in videos come only from here. Expired or ended promotions are never used.</p>
@@ -150,13 +150,13 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
                   <td className="small">{p.valid_days.length ? p.valid_days.join(", ") : "any day"}</td>
                   <td className="small">{p.start_date} → {p.end_date ?? "no end date"}</td>
                   <td><span className={valid ? "badge good" : "badge"}>{valid ? "active" : p.status === "ended" ? "ended" : p.start_date > today ? "scheduled" : "expired"}</span></td>
-                  <td>{p.status === "active" && <form action={endPromotionAction}><input type="hidden" name="id" value={p.id} /><Submit>End</Submit></form>}</td>
+                  <td>{p.status === "active" && <Form action="endPromotionAction"><input type="hidden" name="id" value={p.id} /><Submit>End</Submit></Form>}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-        <form action={addPromotionAction} className="stack" style={{ marginTop: 12 }}>
+        <Form action="addPromotionAction" className="stack" style={{ marginTop: 12 }}>
           <div className="two">
             <div><label htmlFor="offer_text">Offer</label><input id="offer_text" name="offer_text" type="text" placeholder="$25 fades every Tuesday" required /></div>
             <div><label htmlFor="price">Price</label><input id="price" name="price" type="text" placeholder="25" /></div>
@@ -165,7 +165,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
           </div>
           <div className="row small">Valid days: {WEEKDAYS.map((d) => <label key={d} className="row" style={{ fontWeight: 400 }}><input type="checkbox" name={`day_${d}`} /> {d.slice(0, 3)}</label>)}</div>
           <Submit>Add promotion</Submit>
-        </form>
+        </Form>
       </div>
 
     </Page>

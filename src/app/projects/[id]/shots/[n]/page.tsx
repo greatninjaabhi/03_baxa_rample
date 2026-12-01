@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { reviseChatAction, reviseInlineAction } from "../../../../actions";
 import { ChipFill } from "@/components/ChipFill";
 import { Flash } from "@/components/Flash";
 import { Icon } from "@/components/Icon";
@@ -7,12 +6,14 @@ import { Page } from "@/components/Page";
 import { Submit } from "@/components/Submit";
 import { photoEligibility } from "@/lib/core/automation-rules";
 import { canEdit } from "@/lib/core/pipeline-rules";
+import { LIMITS } from "@/lib/core/vocab";
 import { requireUser } from "@/lib/server/auth";
 import { q } from "@/lib/server/db";
 import { getProject, getScenes, latestVersion, type Version } from "@/lib/server/pipeline/storyboard";
 import { getAssets, getRegistry } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
 import { badgeClass, fmtDate, thumbUrl } from "@/lib/server/views";
+import { Form } from "@/components/Form";
 
 export const maxDuration = 300;
 
@@ -55,6 +56,10 @@ export default async function EditShot({ params, searchParams }: { params: Promi
   const desc = s.subject_description || s.on_screen_text || ROLE_LABEL[s.role];
   const self = `/projects/${id}/shots/${order}`;
   const dis = !editable;
+  // The storyboard rules, shown before saving so an edit is never rejected by surprise.
+  const maxDur = order === 1 ? LIMITS.hookMax : LIMITS.sceneMax;
+  const voiceMin = Math.max(LIMITS.sceneMin, Math.ceil((words / LIMITS.voiceoverWordsPerSecond) * 2) / 2);
+  const minDur = Math.min(maxDur, LIMITS.sceneMin);
 
   return (
     <Page
@@ -74,16 +79,16 @@ export default async function EditShot({ params, searchParams }: { params: Promi
         <div className="alert info">
           {latest && shown.id !== latest.id ? <>You are viewing version {shown.version}. Only the latest version (v{latest.version}) can be edited. <Link href={`/projects/${id}/shots/${order}`}>Edit the latest</Link></>
             : p.origin === "auto" ? "Scheduled (Automatic Mode) videos are not edited shot by shot."
-            : "Editing is locked while this version renders or is in review."}
+            : `${canEdit(latest).reason ?? "This version cannot be edited."} Open it from Draft once it has finished to make a new version.`}
         </div>
       )}
       {shown.validation_warnings.length > 0 && <div className="alert warn">{shown.validation_warnings.map((w) => <div key={w}>{w}</div>)}</div>}
 
       {/* The shot fields below belong to this form through their form="shot-form" attribute. */}
-      <form id="shot-form" action={reviseInlineAction}>
+      <Form id="shot-form" action="reviseInlineAction">
         <input type="hidden" name="project_id" value={id} />
         <input type="hidden" name="scene_order" value={order} />
-      </form>
+      </Form>
 
       <div className="split wide-side" style={{ gridTemplateColumns: undefined }}>
         <div>
@@ -132,7 +137,7 @@ export default async function EditShot({ params, searchParams }: { params: Promi
             <div className="hint">{s.motion_prompt.length} / 600</div>
 
             {editable && (
-              <form action={reviseChatAction} style={{ marginTop: 18 }}>
+              <Form action="reviseChatAction" style={{ marginTop: 18 }}>
                 <input type="hidden" name="project_id" value={id} />
                 <input type="hidden" name="scene_order" value={order} />
                 <input type="hidden" name="back" value={self} />
@@ -144,7 +149,7 @@ export default async function EditShot({ params, searchParams }: { params: Promi
                 <div style={{ marginTop: 10 }}>
                   <ChipFill target="shot-instruction" chips={["Warmer lighting", "Closer camera", "Slower pace", "Simpler background"]} />
                 </div>
-              </form>
+              </Form>
             )}
           </div>
 
@@ -157,7 +162,11 @@ export default async function EditShot({ params, searchParams }: { params: Promi
             <div className="two" style={{ marginTop: 18 }}>
               <div>
                 <label htmlFor="duration_s">Duration (seconds)</label>
-                <input id="duration_s" form="shot-form" type="number" name="duration_s" min={1} max={8} step="0.5" defaultValue={Number(s.duration_s)} disabled={dis} />
+                <input id="duration_s" form="shot-form" type="number" name="duration_s" min={minDur} max={maxDur} step="0.5" defaultValue={Number(s.duration_s)} disabled={dis} aria-describedby="duration-hint" />
+                <div className="hint" id="duration-hint">
+                  {order === 1 ? `${minDur} to ${maxDur} s: the first shot is the hook, so it can last at most ${LIMITS.hookMax} s.` : `${minDur} to ${maxDur} s.`}
+                  {words > 0 && ` Its voiceover (${words} words) needs at least ${voiceMin} s; shorten the voiceover to go shorter.`}
+                </div>
               </div>
               <div>
                 <label htmlFor="treatment">Treatment</label>

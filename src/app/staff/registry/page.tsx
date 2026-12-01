@@ -1,4 +1,3 @@
-import { evaluationAction, pinAction, toggleModelAction } from "../../actions";
 import { Flash } from "@/components/Flash";
 import { Submit } from "@/components/Submit";
 import { ROUTER_TAGS, SHOT_TYPES } from "@/lib/core/vocab";
@@ -7,6 +6,7 @@ import { q, todayIso } from "@/lib/server/db";
 import { getPins, getRegistry } from "@/lib/server/repo";
 import { qaStats } from "@/lib/server/pipeline/qa";
 import { Page } from "@/components/Page";
+import { Form } from "@/components/Form";
 
 function durations(m: { allowed_durations: number[]; min_duration: number; max_duration: number }) {
   return m.allowed_durations.length ? `${m.allowed_durations.join(" / ")} s` : `${Number(m.min_duration)} to ${Number(m.max_duration)} s`;
@@ -56,14 +56,14 @@ export default async function Registry({ searchParams }: { searchParams: Promise
                 <tr><td className="muted">Evaluated</td><td>{m.evaluated_on ? `${m.evaluated_on}${m.evaluator ? ` by ${m.evaluator}` : ""}` : "not yet"}</td></tr>
               </tbody>
             </table>
-            <form action={toggleModelAction}>
+            <Form action="toggleModelAction">
               <input type="hidden" name="model_id" value={m.model_id} />
               <input type="hidden" name="enabled" value={m.enabled ? "false" : "true"} />
               <Submit className={m.enabled ? "danger" : "primary"}>{m.enabled ? "Turn off" : "Turn on"}</Submit>
-            </form>
+            </Form>
             <details>
               <summary className="small">Edit routing notes</summary>
-              <form action={evaluationAction} className="stack small" style={{ marginTop: 6 }}>
+              <Form action="evaluationAction" className="stack small" style={{ marginTop: 6 }}>
                 <input type="hidden" name="model_id" value={m.model_id} />
                 <label>Status
                   <select name="status" defaultValue={m.status}>
@@ -80,7 +80,7 @@ export default async function Registry({ searchParams }: { searchParams: Promise
                 <label>Test scene scores, one per line: scene, fidelity, realism, motion, artifacts<textarea name="test_scores" placeholder={"1, 5, 4, 4, 4\n2, 5, 5, 4, 5"} /></label>
                 <div className="two"><label>Evaluator<input type="text" name="evaluator" /></label><label>Date<input type="date" name="evaluated_on" defaultValue={today} /></label></div>
                 <Submit>Save</Submit>
-              </form>
+              </Form>
             </details>
           </div>
         ))}
@@ -90,12 +90,12 @@ export default async function Registry({ searchParams }: { searchParams: Promise
       <div className="card stack">
         <p className="small muted">A pin skips Rample's automatic choice for that shot type and always uses the chosen model. Leave this empty to let Rample pick the best model per scene.</p>
         <ul className="small">{pins.length === 0 ? <li>No pins. Rample picks per scene.</li> : pins.map((p) => <li key={p.shot_type}>{p.shot_type.replace(/_/g, " ")} → {name(p.model_id)}{p.fallback_model_id ? ` (fallback ${name(p.fallback_model_id)})` : ""}</li>)}</ul>
-        <form action={pinAction} className="row" style={{ flexWrap: "wrap" }}>
+        <Form action="pinAction" className="row" style={{ flexWrap: "wrap" }}>
           <select name="shot_type">{SHOT_TYPES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
           <select name="model_id"><option value="">(no pin: Rample picks)</option>{active.map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
           <select name="fallback_model_id"><option value="">(automatic fallback)</option>{active.map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
           <Submit>Save</Submit>
-        </form>
+        </Form>
       </div>
 
       <h2>Visual check by model and shot type</h2>
