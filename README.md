@@ -130,7 +130,7 @@ npm run qa-calibrate -- labels.csv qa-calibration.csv
 - **Hook leads with the offer**: an error, not a warning.
 - **Router input**: Claude gets the full brief and each scene's photo tags.
 - **Render time shown**: per-job elapsed time and time left.
-- **Voiceover and music in every video**: ElevenLabs when configured, otherwise FFmpeg's built-in voice; licensed tracks when configured, otherwise a generated pad.
+- **Voiceover and music in every video**: ElevenLabs when configured, otherwise FFmpeg's built-in voice; licensed tracks from `MUSIC_TRACKS` when configured, otherwise no music (a video with no voiceover is silent).
 - **Overlays**: assembled with FFmpeg (or Shotstack when its key is set).
 - **Registry evaluations**: test-scene scores, observations, and the usable rule are stored and reported.
 - **Offline router test**: `npm run router-test`.

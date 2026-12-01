@@ -97,7 +97,7 @@ export interface ProbeResult {
 /** FR-32: duration, 1080x1920, and audio. Not visual QA. */
 export function technicalCheck(probe: ProbeResult, plannedDurationS: number, toleranceS = 0.5, voice?: { scenesWithText: number; scenesWithAudio: number }) {
   const failures: string[] = [];
-  // AM4-6: the music bed alone no longer satisfies the audio check when a scene has a line to speak.
+  // AM4-6: an audio track (music or a silent bed) alone does not satisfy the audio check when a scene has a line to speak.
   if (voice && voice.scenesWithAudio < voice.scenesWithText)
     failures.push(`${voice.scenesWithText - voice.scenesWithAudio} scene(s) with voiceover text have no voiceover audio`);
   if (probe.durationS === null || Math.abs(probe.durationS - plannedDurationS) > toleranceS)

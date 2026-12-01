@@ -94,9 +94,9 @@ function musicSource(mood: string, total: number): string[] {
     for (const c of mood) h = (h * 31 + c.charCodeAt(0)) >>> 0;
     return ["-stream_loop", "-1", "-i", tracks[h % tracks.length]];
   }
-  // License-free generated pad so every video has a music bed.
-  const expr = "0.05*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.25*t))+0.035*sin(2*PI*277.18*t)+0.035*sin(2*PI*329.63*t)";
-  return ["-f", "lavfi", "-t", String(total), "-i", `aevalsrc='${expr}':s=44100:c=stereo`];
+  // No licensed tracks configured: a silent bed, so a video with no voiceover is truly
+  // silent (it still carries an audio track, which the technical check and Instagram expect).
+  return ["-f", "lavfi", "-t", String(total), "-i", "anullsrc=r=44100:cl=stereo"];
 }
 
 export async function assembleWithFfmpeg(input: AssemblyInput): Promise<void> {
