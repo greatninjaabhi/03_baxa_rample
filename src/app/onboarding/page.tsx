@@ -9,14 +9,14 @@ import { AREAS, LIMITS, REQUESTED_SHOTS } from "@/lib/core/vocab";
 import { requireUser } from "@/lib/server/auth";
 import { getAssets, getBusiness, getLibraryStatus } from "@/lib/server/repo";
 import { thumbUrl } from "@/lib/server/views";
+import { Page } from "@/components/Page";
 
 export default async function Onboarding({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { businessId } = await requireUser();
   const [b, assets, lib] = await Promise.all([getBusiness(businessId), getAssets(businessId), getLibraryStatus(businessId)]);
   const disabledCount = assets.filter((a) => a.disabled).length;
   return (
-    <>
-      <h1>Photo library</h1>
+    <Page section="library" active="photos" crumbs={["Library"]} title="Photo library">
       <p className="muted">Every video is set in your real space. Upload photos of your business; Rample tags each one and animates only what is already there.</p>
       <Flash searchParams={await searchParams} />
       {!b.name && <div className="alert warn">Start by filling in your <Link href="/profile">business profile</Link> (name, type, services, prices). Videos only state facts from your profile and promotions.</div>}
@@ -78,6 +78,6 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
           );
         })}
       </div>
-    </>
+    </Page>
   );
 }

@@ -6,6 +6,7 @@ import { requireSignedIn } from "@/lib/server/auth";
 import { q, todayIso } from "@/lib/server/db";
 import { getPins, getRegistry } from "@/lib/server/repo";
 import { qaStats } from "@/lib/server/pipeline/qa";
+import { Page } from "@/components/Page";
 
 function durations(m: { allowed_durations: number[]; min_duration: number; max_duration: number }) {
   return m.allowed_durations.length ? `${m.allowed_durations.join(" / ")} s` : `${Number(m.min_duration)} to ${Number(m.max_duration)} s`;
@@ -27,8 +28,7 @@ export default async function Registry({ searchParams }: { searchParams: Promise
   );
 
   return (
-    <>
-      <h1>Model registry</h1>
+    <Page section="team" active="models" crumbs={["Team"]} title="Model registry">
       <p className="muted">
         Every scene of every video is an AI-animated clip from one of these top models. For each scene, Rample picks the model that will give the
         best-looking result for that exact shot. <strong>Cost is never a factor</strong>; only quality is. There are no still photos or zoom effects.
@@ -121,6 +121,6 @@ export default async function Registry({ searchParams }: { searchParams: Promise
           </table>
         )}
       </div>
-    </>
+    </Page>
   );
 }

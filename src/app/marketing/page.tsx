@@ -11,6 +11,7 @@ import { q, todayIso } from "@/lib/server/db";
 import { activeSteer, getBusiness, liveConnection, registryMeta } from "@/lib/server/repo";
 import { config } from "@/lib/server/config";
 import { badgeClass, fmtDate, STATUS_LABEL } from "@/lib/server/views";
+import { Page } from "@/components/Page";
 
 // Run-now generates the idea and storyboard in the request, which can take a minute or two.
 export const maxDuration = 300;
@@ -54,8 +55,7 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
   const connected = conn?.status === "connected";
   const test = config.preProduction;
   return (
-    <>
-      <h1>Marketing · Automatic Mode</h1>
+    <Page section="marketing" active="automatic" crumbs={["Marketing"]} title="Automatic Mode">
       <p className="muted">Rample proposes, builds, and (if you choose) posts videos on a schedule. It is off until you opt in.</p>
       <Flash searchParams={await searchParams} />
       {test && (
@@ -236,6 +236,6 @@ export default async function Marketing({ searchParams }: { searchParams: Promis
         <p>Instagram: Rample sets the AI-generated label on every post it publishes. If you post a downloaded video yourself, turn on Instagram&apos;s “AI label” option when you share it.</p>
         <p>TikTok (posting from Rample is not available yet): if you upload a video yourself, turn on TikTok&apos;s “AI-generated content” setting. TikTok may restrict logos and promotional text in some uploads; check its content sharing guidelines.</p>
       </div>
-    </>
+    </Page>
   );
 }
