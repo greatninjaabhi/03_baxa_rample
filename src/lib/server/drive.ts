@@ -4,7 +4,8 @@
 // via after(), ticks every few seconds, and before the function time limit
 // hands off to a fresh function through /api/cron/drive. The chain stops as
 // soon as the project has nothing left to render or assemble.
-import { q } from "./db";
+import { safeEqual } from "./crypto";
+import { maybe, q } from "./db";
 import { tick } from "./jobs";
 
 /** Do not start a tick with less than this left: assembly must finish before the function is cut off. */
@@ -32,6 +33,7 @@ export async function projectBusy(projectId: string): Promise<boolean> {
 }
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+const tickEveryMs = () => Number(process.env.DRIVE_TICK_MS ?? 5_000);
 
 /** Ticks until the project is done or this function is close to its time limit. Returns true if it is still busy. */
 export async function driveProject(projectId: string, deadline: number): Promise<boolean> {
@@ -39,10 +41,51 @@ export async function driveProject(projectId: string, deadline: number): Promise
     const started = Date.now();
     await tick().catch((e) => console.error("[drive] tick failed", e));
     if (!(await projectBusy(projectId))) return false;
-    const wait = Number(process.env.DRIVE_TICK_MS ?? 8_000) - (Date.now() - started);
+    const wait = tickEveryMs() - (Date.now() - started);
     if (wait > 0) await sleep(wait);
   }
   return projectBusy(projectId);
+}
+
+/** True while any business has scenes rendering, a video to check or assemble, or a post being processed. */
+export async function workBusy(): Promise<boolean> {
+  const r = await q(
+    `SELECT 1 WHERE
+       EXISTS (SELECT 1 FROM storyboard_versions v JOIN projects p ON p.id = v.project_id WHERE p.deleted_at IS NULL AND v.state IN ('approved','rendering'))
+       OR EXISTS (SELECT 1 FROM render_jobs WHERE status IN ('queued','submitted'))
+       OR EXISTS (SELECT 1 FROM final_videos WHERE assembly_status = 'running')
+       OR EXISTS (SELECT 1 FROM publish_jobs WHERE status = 'publishing')`,
+  );
+  return r.length > 0;
+}
+
+/** How long one scheduler kick keeps ticking: just under the scheduler's one-minute interval. */
+export const KICK_WINDOW_MS = 50_000;
+
+/**
+ * One scheduler kick (once a minute from the database, see db/supabase/scheduler.sql):
+ * runs a tick, which starts any due automatic run, then keeps ticking every few
+ * seconds while renders, checks, assembly or posts are in flight. An idle minute
+ * costs a single tick.
+ */
+export async function kick(deadline: number): Promise<number> {
+  let ticks = 0;
+  for (;;) {
+    const started = Date.now();
+    await tick().catch((e) => console.error("[kick] tick failed", e));
+    ticks++;
+    if (Date.now() + tickEveryMs() >= deadline || !(await workBusy())) return ticks;
+    const wait = tickEveryMs() - (Date.now() - started);
+    if (wait > 0) await sleep(wait);
+  }
+}
+
+/** The scheduler may authenticate with CRON_SECRET or with the database's own scheduler token. */
+export async function kickAuthorized(authorization: string): Promise<boolean> {
+  const secret = process.env.CRON_SECRET;
+  if (secret && safeEqual(authorization, `Bearer ${secret}`)) return true;
+  const row = await maybe<{ token: string }>("SELECT token FROM scheduler_token WHERE id = 1").catch(() => null);
+  return !!row?.token && safeEqual(authorization, `Bearer ${row.token}`);
 }
 
 /** Drives this hop, then hands the project to a fresh function if it still has work. */

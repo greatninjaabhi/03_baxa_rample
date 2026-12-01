@@ -281,6 +281,11 @@ export async function reviseInlineAction(f: FormData) {
   });
 }
 
+/** Keeps a project's render moving in the background right after the request answers (see drive.ts). */
+function keepMoving(projectId: string | null | undefined, started: number): void {
+  if (projectId && driveNeeded()) after(() => driveAndChain(projectId, 0, started + FUNCTION_BUDGET_MS));
+}
+
 export async function approveAction(f: FormData) {
   const started = Date.now();
   const { user, businessId } = await requireUser();
@@ -289,7 +294,7 @@ export async function approveAction(f: FormData) {
     await sb.approveVersion(id, businessId, Number(s(f, "version")), user.id);
     // Submit the scenes now and keep the render moving in the background until
     // the video is assembled, instead of waiting for the next scheduled tick.
-    if (driveNeeded()) after(() => driveAndChain(id, 0, started + FUNCTION_BUDGET_MS));
+    keepMoving(id, started);
     return withParam(`/projects/${id}`, "ok", "Approved. Rendering has started; the video will be ready in a few minutes.");
   });
 }
@@ -386,11 +391,13 @@ export async function saveAutomationAction(f: FormData) {
 
 /** AM4-5: an explicit owner action, available in production, subject to every eligibility rule. */
 export async function makeVideoNowAction() {
+  const started = Date.now();
   const { user, businessId } = await requireUser();
   await act("/marketing", async () => {
     const run = await auto.makeVideoNow(businessId, user.id);
     if (run.outcome === "skipped") return withParam("/marketing", "error", `No video was started: ${run.skip_reason ?? "not eligible"}`);
     if (run.outcome === "error") return withParam("/marketing", "error", "Something went wrong while preparing the video. Rample will try again at the next slot.");
+    keepMoving(run.project_id, started);
     return withParam("/marketing", "ok", "Your video is being made. It will be ready in a few minutes.");
   });
 }
@@ -409,10 +416,12 @@ export async function saveAlertsAction(f: FormData) {
 }
 
 export async function approvePlanAction(f: FormData) {
+  const started = Date.now();
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(`/projects/${id}`, async () => {
     await auto.approvePlan(id, businessId, user.id);
+    keepMoving(id, started);
     return withParam(`/projects/${id}`, "ok", "Plan approved. Rendering has started.");
   });
 }
@@ -546,12 +555,14 @@ export async function muteBuiltinAction(f: FormData) {
 
 /** Pre-production: run Automatic Mode right now, then move its jobs forward. */
 export async function runNowAction() {
+  const started = Date.now();
   const { user, businessId } = await requireUser();
   await act("/marketing#test", async () => {
     const run = await auto.runNowForTesting(businessId, user.id);
     if (run.outcome === "skipped") return withParam("/marketing#test", "error", `The run was skipped: ${run.skip_reason ?? "not eligible"}`);
-    await tick();
-    return withParam("/marketing#test", "ok", "Automatic run started. Rendering continues in the background; press Advance now to move it along, or open the project below.");
+    if (driveNeeded()) keepMoving(run.project_id, started);
+    else await tick();
+    return withParam("/marketing#test", "ok", "Automatic run started. Rendering continues in the background; open the project below to follow it.");
   });
 }
 

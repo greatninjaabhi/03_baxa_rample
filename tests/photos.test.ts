@@ -14,6 +14,7 @@ const assets = await import("@/lib/server/pipeline/assets");
 const { getLibraryStatus, getAssets } = await import("@/lib/server/repo");
 const { eligibleAssetSummaries } = await import("@/lib/server/pipeline/context");
 const { photoEligibility } = await import("@/lib/core/automation-rules");
+const drive = await import("@/lib/server/drive");
 
 const NAMES = ["storefront.jpg", "sign.jpg", "interior.jpg", "chair.jpg", "products.jpg", "finished.jpg", "waiting.jpg"];
 let owner: { id: string };
@@ -75,5 +76,22 @@ describe("photo library mass select", () => {
     expect(left).not.toContain(ids[1]);
     expect((await getAssets(otherBiz)).map((a) => a.id)).toContain(theirs);
     await expect(assets.deleteAssets(businessId, [], owner.id)).rejects.toThrow(/Select at least one/);
+  });
+
+  it("the database scheduler token authorizes a kick, and a kick ticks while work is in flight", async () => {
+    const { token } = await db.one<{ token: string }>("SELECT token FROM scheduler_token WHERE id = 1");
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(await drive.kickAuthorized(`Bearer ${token}`)).toBe(true);
+    expect(await drive.kickAuthorized("Bearer wrong")).toBe(false);
+    expect(await drive.kickAuthorized("")).toBe(false);
+    process.env.CRON_SECRET = "cron-secret-for-test";
+    expect(await drive.kickAuthorized("Bearer cron-secret-for-test")).toBe(true);
+    delete process.env.CRON_SECRET;
+    // The rendering version from the previous test is in-flight work.
+    expect(await drive.workBusy()).toBe(true);
+    expect(await drive.kick(Date.now())).toBe(1); // past its window: one tick, then stop
+    await db.q("UPDATE storyboard_versions SET state = 'failed' WHERE id = 'v1'");
+    expect(await drive.workBusy()).toBe(false);
+    expect(await drive.kick(Date.now() + 60_000)).toBe(1); // nothing in flight: one tick, then stop
   });
 });

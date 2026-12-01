@@ -277,6 +277,9 @@ export async function processPublishJobs(now = new Date()): Promise<number> {
           await q("UPDATE publish_jobs SET next_attempt_at = now() + interval '1 hour', error = 'publishing limit reached' WHERE id = $1", [job.id]);
           continue;
         }
+        // Claim container creation so overlapping ticks never upload the same video twice.
+        const claimed = await q("UPDATE publish_jobs SET next_attempt_at = $2::timestamptz + interval '3 minutes' WHERE id = $1 AND container_id IS NULL AND next_attempt_at <= $2 RETURNING id", [job.id, now]);
+        if (!claimed.length) continue;
         const link = await createPublicLink(fv.file_path!, 24 * 3600);
         const caption = `${job.caption}${job.hashtags.length ? `\n\n${job.hashtags.join(" ")}` : ""}`.slice(0, 2200);
         const containerId = await adapter.createContainer({ token, accountId: conn.external_account_id, videoUrl: link.url, caption, isAiGenerated: true });
