@@ -33,6 +33,8 @@ export interface Project {
   failure_reason: string | null;
   deleted_at: Date | null;
   created_at: Date;
+  /** "Create & post automatically" from the Create page; false for every other project. */
+  autopilot?: boolean;
   idea_context: { why?: string | null; rationale?: string | null; calendar?: { id: string; name?: string } | null; score?: number; breakdown?: Record<string, unknown>; post_date?: string };
 }
 

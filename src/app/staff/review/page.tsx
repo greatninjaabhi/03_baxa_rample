@@ -10,6 +10,7 @@ import { getScenes, type SceneRow } from "@/lib/server/pipeline/storyboard";
 import { getRegistry } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
 import { fmtDate, thumbUrl } from "@/lib/server/views";
+import { Page } from "@/components/Page";
 
 type VideoRow = FinalVideo & { title: string; business_name: string; origin: string; facts_used: string[] | null; reason_tech: unknown };
 
@@ -82,8 +83,7 @@ export default async function ReviewTab({ searchParams }: { searchParams: Promis
   };
 
   return (
-    <>
-      <h1>Review tab</h1>
+    <Page section="team" active="review" crumbs={["Team"]} title="Review tab">
       <p className="muted">
         Only videos with a major problem come here: a scene that could not be rendered on any model, or a video that failed its
         technical check twice. Everything else finishes and posts on its own; there is nothing to accept.
@@ -188,6 +188,6 @@ export default async function ReviewTab({ searchParams }: { searchParams: Promis
           <form action={rejectProjectAction} className="row"><input type="hidden" name="project_id" value={p.id} /><input type="text" name="notes" placeholder="Reason" /><Submit className="danger">Stop this video</Submit></form>
         </div>
       ))}
-    </>
+    </Page>
   );
 }

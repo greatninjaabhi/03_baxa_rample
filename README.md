@@ -24,6 +24,22 @@ An implementation of **PRD v4: Rample Video Studio**, built on the v3 baseline (
 
 Schema changes are in `db/migrations/0009_automatic_mode_v4.sql` (there is still no 0004). Open-question defaults follow the PRD's suggested answers (Q1 to Q23); for example Q1 lets submitted jobs finish, Q3 drops `settings_version`, Q4 runs QA as its own step, Q5 uses Resend, and Q9 runs QA on Manual Mode videos as a warning only.
 
+## UI: Create → Post → Results
+
+The app follows the team's Figma flow (dark navy, orange accent): a top bar, an icon rail, and a sub-nav per section. Content Studio has **Create** (`/dashboard`), **Draft** (`/drafts`) and **Posted** (`/posted`). Each project page (`/projects/[id]`) shows the screen for its stage:
+
+| Stage | Screen |
+| --- | --- |
+| Brief written, no storyboard | Brief |
+| Storyboard draft or revised (or `?view=shots`) | Manual mode: shot cards, whole voiceover, "Before you post" (acknowledge, then approve) |
+| One shot | Edit shot (`/projects/[id]/shots/[n]`): description, voiceover, on-screen text, duration, photo, scoped "describe what to change" |
+| Rendering, checking or assembling | Creating your video (progress steps) |
+| Finished, not posted | Your video is ready: Approve & post, or Edit; caption, restyle and rating below |
+| Post queued, posting or failed | Posting results, with Reconnect and Retry (no new renders) |
+| Posted (or `?view=results`) | Posted: status, link, cost and caption per platform |
+
+**Create & post automatically** needs the heads-up box ticked. It drafts the storyboard, approves it and, when the video passes its technical check, queues the post through the usual final checks (`projects.autopilot`, migration `0013`, `deliver` in `assemble.ts`). It posts once per project and never without a voiceover. **Edit manually instead** is the same manual path as before. Only Instagram Reels is wired up, so the Figma's TikTok, YouTube, credits/quality and engagement metrics are not shown.
+
 ## Run it
 
 Requirements: Node 22+, FFmpeg/ffprobe on the PATH.

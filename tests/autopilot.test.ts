@@ -1,0 +1,92 @@
+// "Create & post automatically" from the Create page (autopilot): a manual project whose owner
+// acknowledged the heads-up posts itself once delivered; every other manual project is unchanged.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rample-autopilot-"));
+Object.assign(process.env, {
+  PGLITE_DIR: "memory://",
+  STORAGE_DIR: path.join(tmp, "storage"),
+  AI_MODE: "mock",
+  SOCIAL_MODE: "mock",
+  PUBLISH_POLL_SECONDS: "0",
+  VOICE_BUILTIN: "on",
+  APP_SECRET: "test-secret-0123456789",
+  PRE_PRODUCTION: "false",
+  DRIVE_TICK_MS: "0",
+});
+
+const db = await import("@/lib/server/db");
+const { setAdapter } = await import("@/lib/server/providers");
+const { fakeProvider } = await import("./support/fake-provider");
+setAdapter(fakeProvider);
+const { createUser } = await import("@/lib/server/accounts");
+const { uploadPhoto } = await import("@/lib/server/pipeline/assets");
+const sb = await import("@/lib/server/pipeline/storyboard");
+const drive = await import("@/lib/server/drive");
+const social = await import("@/lib/server/pipeline/social");
+const { tick } = await import("@/lib/server/jobs");
+const { latestFinalVideo, restyleVideo } = await import("@/lib/server/pipeline/assemble");
+
+let owner: { id: string };
+let businessId: string;
+
+function photo(name: string): Buffer {
+  const f = path.join(tmp, name);
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1600x1200:rate=1", "-frames:v", "1", f]);
+  return fs.readFileSync(f);
+}
+
+/** What createVideoAction does for each button, without the redirect. */
+async function makeVideo(autopilot: boolean): Promise<string> {
+  const p = await sb.createManualProject({ businessId, actor: owner.id, prompt: "Show off the shop" });
+  if (autopilot) await db.q("UPDATE projects SET autopilot = true WHERE id = $1", [p.id]);
+  const v = await sb.generateStoryboard(p.id, owner.id);
+  await sb.approveVersion(p.id, businessId, v.version, owner.id);
+  expect(await drive.driveProject(p.id, Date.now() + 10 * 60_000)).toBe(false);
+  return p.id;
+}
+
+beforeAll(async () => {
+  await db.getDb();
+  owner = await createUser("owner@example.com", "correct horse battery");
+  businessId = (await db.one<{ id: string }>("SELECT id FROM business_profiles WHERE owner_user_id = $1", [owner.id])).id;
+  await db.q("UPDATE business_profiles SET name='Fresh Fades', business_type='barbershop', audience='local men', tone='confident' WHERE id=$1", [businessId]);
+  for (const n of ["storefront.jpg", "sign.jpg", "interior.jpg", "chair.jpg", "products.jpg", "finished.jpg", "waiting.jpg"]) {
+    await uploadPhoto({ businessId, actor: owner.id, filename: n, data: photo(n), rightsConfirmed: true, customerFace: false, consent: false });
+  }
+  await social.completeConnection(businessId, owner.id, "fresh_fades");
+});
+
+afterAll(async () => {
+  await db.resetDbForTests();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("Create & post automatically", () => {
+  it("is off for existing and manual projects: a finished manual video waits for the owner", async () => {
+    const id = await makeVideo(false);
+    expect((await sb.getProject(id)).autopilot).toBe(false);
+    const fv = (await latestFinalVideo(id))!;
+    expect(fv.technical_check_status).toBe("passed");
+    expect(fv.publish_state).toBe("not_posted");
+    expect(await db.q("SELECT 1 FROM publish_jobs WHERE final_video_id = $1", [fv.id])).toHaveLength(0);
+  });
+
+  it("posts an acknowledged project after the usual final checks, once", async () => {
+    const id = await makeVideo(true);
+    const fv = (await latestFinalVideo(id))!;
+    expect(fv.publish_state).toBe("approved");
+    const job = await db.one<{ status: string; is_ai_generated: boolean }>("SELECT status, is_ai_generated FROM publish_jobs WHERE final_video_id = $1", [fv.id]);
+    expect(job.is_ai_generated).toBe(true);
+    for (let i = 0; i < 10 && (await latestFinalVideo(id))!.publish_state !== "posted"; i++) await tick();
+    expect((await latestFinalVideo(id))!.publish_state).toBe("posted");
+    // A later re-assembly of the same project never posts a second time.
+    await db.q("UPDATE final_videos SET publish_state = 'not_posted' WHERE id = $1", [fv.id]);
+    const again = await restyleVideo(id, businessId, owner.id, { text_mode: "captions" });
+    expect(await db.q("SELECT 1 FROM publish_jobs WHERE final_video_id = $1", [again.id])).toHaveLength(0);
+  });
+});

@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/server/auth";
 import { calendarList, upcomingForIdeas } from "@/lib/server/pipeline/calendar";
 import { getBusiness } from "@/lib/server/repo";
 import { localDate } from "@/lib/core/schedule";
+import { Page } from "@/components/Page";
 
 const KIND_LABEL: Record<string, string> = { event: "Event", holiday: "Holiday", closure: "Closed", note: "Note", season: "Season" };
 
@@ -19,8 +20,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const today = localDate(new Date(), b.timezone || "America/Chicago");
   const editing = sp.edit ? rows.find((r) => r.source === "owner" && r.id === sp.edit)?.owner ?? null : null;
   return (
-    <>
-      <h1>Calendar</h1>
+    <Page section="marketing" active="calendar" crumbs={["Marketing"]} title="Calendar">
       <p className="muted">Ideas use your calendar to stay timely: built-in US holidays and seasons, promotions that start or end soon, and your own events. Anything you type into an item can be stated in a video. A closure changes what the videos say; it never skips a post.</p>
       <Flash searchParams={sp} />
 
@@ -101,6 +101,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         )}
       </div>
       <p className="small muted">Built-in dates are a short list of widely observed US holidays and seasons, reviewed every year. Religious and political observances are not included; add the ones you celebrate yourself.</p>
-    </>
+    </Page>
   );
 }

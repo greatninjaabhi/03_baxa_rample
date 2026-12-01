@@ -343,6 +343,7 @@ export async function deliver(fvId: string, now = new Date()): Promise<FinalVide
     await notify(p.business_id, "video_ready", `Your video "${p.title}" is ready. Check it and rate it.`, `/projects/${p.id}`);
     if (fv.voice_status === "failed") await notify(p.business_id, "voice_failed", `The voiceover for "${p.title}" could not be generated. Open the video to retry the voiceover.`, `/projects/${p.id}`);
     await audit("assembly", "video.delivered", "final_video", fvId, { origin: p.origin });
+    if (p.origin !== "auto" && p.autopilot) await autopilotPost(fv, p);
     return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
   }
   const { approveForPosting, holdBecauseOff, holdForOwner } = await import("./publish");
@@ -376,6 +377,26 @@ export async function deliver(fvId: string, now = new Date()): Promise<FinalVide
   }
   await audit("assembly", "video.delivered", "final_video", fvId, { origin: p.origin, setting: run.setting, post_at: postAt?.toISOString() ?? "now" });
   return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
+}
+
+/**
+ * "Create & post automatically": the owner acknowledged the heads-up on the Create page, so a
+ * finished video that passed its technical check is queued to post with the usual final checks.
+ * Only the first delivery posts (never a restyle or retry), and a video without its voiceover
+ * stays with the owner. If a final check fails, the video is held with the reason, as for any post.
+ */
+async function autopilotPost(fv: FinalVideo, p: Project): Promise<void> {
+  if (fv.voice_status === "failed" || !["passed", "person_approved"].includes(fv.technical_check_status)) return;
+  const earlier = await maybe<{ id: string }>("SELECT pj.id FROM publish_jobs pj JOIN final_videos f ON f.id = pj.final_video_id WHERE f.project_id = $1 LIMIT 1", [p.id]);
+  if (earlier) return;
+  const { approveForPosting } = await import("./publish");
+  try {
+    const r = await approveForPosting(fv.id, "manual", { passed: true, detail: "owner acknowledged the heads-up and chose Create & post automatically", by: "autopilot" });
+    await audit("autopilot", r.queued ? "autopilot.queued" : "autopilot.held", "final_video", fv.id);
+  } catch (e) {
+    // Delivery has already succeeded; the owner can still post from the video page.
+    await audit("autopilot", "autopilot.error", "final_video", fv.id, { error: String(e).slice(0, 300) });
+  }
 }
 
 export async function latestFinalVideo(projectId: string): Promise<FinalVideo | null> {

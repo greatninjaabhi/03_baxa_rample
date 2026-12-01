@@ -1,38 +1,40 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Icon } from "./Icon";
+import { isActive, RAIL, TOP_TABS } from "./nav-config";
 
-const STUDIO = [
-  { href: "/dashboard", label: "Content Studio", match: ["/dashboard", "/projects"] },
-  { href: "/marketing", label: "Marketing" },
-  { href: "/calendar", label: "Calendar" },
-  { href: "/onboarding", label: "Photo library" },
-  { href: "/profile", label: "Business profile" },
-];
-const TEAM = [
-  { href: "/staff/review", label: "Review" },
-  { href: "/staff/registry", label: "Models" },
-  { href: "/staff/ops", label: "Ops" },
-];
-
-export function NavLinks({ reviewCount = 0 }: { reviewCount?: number }) {
+/** Top bar tabs (Figma: Dashboard / Meeting / Users / Analysis, mapped to the app's areas). */
+export function TopNav() {
   const path = usePathname() ?? "";
-  const link = (l: { href: string; label: string; match?: string[] }) => {
-    const active = (l.match ?? [l.href]).some((m) => path === m || path.startsWith(`${m}/`));
-    return (
-      <Link key={l.href} href={l.href} className={active ? "active" : undefined} aria-current={active ? "page" : undefined}>
-        {l.label}
-        {l.href === "/staff/review" && reviewCount > 0 && (
-          <span className="nav-count" aria-label={`${reviewCount} need${reviewCount === 1 ? "s" : ""} review`}>{reviewCount}</span>
-        )}
-      </Link>
-    );
-  };
   return (
-    <nav aria-label="Main">
-      {STUDIO.map(link)}
-      <span className="nav-sep" aria-hidden="true" />
-      {TEAM.map(link)}
+    <nav className="topnav" aria-label="Main">
+      {TOP_TABS.map((t) => {
+        const active = isActive(path, t.match);
+        return (
+          <Link key={t.href} href={t.href} className={active ? "active" : undefined} aria-current={active ? "page" : undefined}>
+            {t.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Left icon rail. */
+export function Rail({ reviewCount = 0 }: { reviewCount?: number }) {
+  const path = usePathname() ?? "";
+  return (
+    <nav className="rail" aria-label="Sections">
+      {RAIL.map((r) => {
+        const active = isActive(path, r.match);
+        return (
+          <Link key={r.href} href={r.href} className={active ? "active" : undefined} title={r.label} aria-label={r.label} aria-current={active ? "page" : undefined}>
+            <Icon name={r.icon} />
+            {r.href === "/staff/review" && reviewCount > 0 && <span className="dot" aria-hidden="true" />}
+          </Link>
+        );
+      })}
     </nav>
   );
 }

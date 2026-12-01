@@ -10,6 +10,7 @@ import { config } from "@/lib/server/config";
 import { fmtDate } from "@/lib/server/views";
 import { getEmailTransport } from "@/lib/server/email";
 import { elevenLabsConfigured } from "@/lib/server/voice/elevenlabs";
+import { Page } from "@/components/Page";
 
 export default async function Ops({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   await requireSignedIn();
@@ -42,8 +43,7 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
     "SELECT d.id, n.kind, d.status, d.attempt, d.error, d.created_at FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id WHERE d.status <> 'sent' ORDER BY d.created_at DESC LIMIT 20",
   );
   return (
-    <>
-      <h1>Ops</h1>
+    <Page section="team" active="ops" crumbs={["Team"]} title="Ops">
       <Flash searchParams={await searchParams} />
       <div className="card row">
         <span>Modes: AI <strong>{config.aiMode}</strong> · media <strong>live{process.env.HIGGSFIELD_API_KEY ? "" : " (HIGGSFIELD_API_KEY missing)"}</strong> · Instagram <strong>{config.socialMode}</strong></span>
@@ -125,6 +125,6 @@ export default async function Ops({ searchParams }: { searchParams: Promise<Reco
         <tr key={i} className="small"><td>{fmtDate(a.created_at)}</td><td>{a.actor}</td><td>{a.action}</td><td>{a.record_type}:{a.record_id.slice(0, 18)}</td></tr>
       ))}</tbody></table></div>
       <p className="small muted"><Link href="/staff/review">Back to the review tab</Link></p>
-    </>
+    </Page>
   );
 }

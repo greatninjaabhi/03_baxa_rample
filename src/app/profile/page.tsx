@@ -17,6 +17,7 @@ import { requireUser } from "@/lib/server/auth";
 import { todayIso } from "@/lib/server/db";
 import { getBusiness, getPromotions } from "@/lib/server/repo";
 import { thumbUrl } from "@/lib/server/views";
+import { Page } from "@/components/Page";
 
 export default async function Profile({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { businessId } = await requireUser();
@@ -35,8 +36,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
     line: "Fresh cuts, sharp lines, and a chair waiting for you this week.",
   };
   return (
-    <>
-      <h1>Business profile</h1>
+    <Page section="library" active="profile" crumbs={["Library"]} title="Business profile">
       <p className="muted">Videos and captions only state facts from here and from your active promotions. Rample never invents prices, hours, or offers.</p>
       <Flash searchParams={await searchParams} />
       <form action={saveProfileAction} className="card stack">
@@ -168,6 +168,6 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
         </form>
       </div>
 
-    </>
+    </Page>
   );
 }

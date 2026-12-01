@@ -1,3 +1,4 @@
+import { Page } from "@/components/Page";
 import { requireUser } from "@/lib/server/auth";
 
 // Stand-in for Instagram's OAuth screen when no Meta app is configured (SOCIAL_MODE=mock).
@@ -5,8 +6,8 @@ export default async function ConnectMock({ searchParams }: { searchParams: Prom
   await requireUser();
   const { state } = await searchParams;
   return (
+    <Page section="marketing" active="automatic" crumbs={["Marketing"]} title="Connect Instagram (demo)">
     <div style={{ maxWidth: 460 }}>
-      <h1>Connect Instagram (demo)</h1>
       <p className="muted">No Meta app is configured, so this demo connection stands in for Instagram&apos;s sign-in. Nothing is posted to a real account.</p>
       <form action="/api/instagram/callback" method="get" className="card stack">
         <input type="hidden" name="state" value={state ?? ""} />
@@ -19,5 +20,6 @@ export default async function ConnectMock({ searchParams }: { searchParams: Prom
         <button type="submit">Try a personal account (shows the switch instructions)</button>
       </form>
     </div>
+    </Page>
   );
 }

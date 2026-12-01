@@ -27,7 +27,7 @@ import { describeUnsupported, validateFacts } from "@/lib/core/facts";
 import { normalizeCaptionStyle, PRESETS, type CaptionStyle } from "@/lib/core/caption-style";
 import { normalizeCaptionPrefs } from "@/lib/core/caption-prefs";
 import { ASAP, SLOT_WEEKDAYS, type PostSlot } from "@/lib/core/schedule";
-import { factSourcesFor, getBusiness } from "@/lib/server/repo";
+import { factSourcesFor, getBusiness, liveConnection } from "@/lib/server/repo";
 import { normalizeVoice, VETTED_VOICES } from "@/lib/server/voice/settings";
 import { isValidEmail } from "@/lib/server/email";
 import { confirmNoVoice, restyleVideo, retryVoiceover } from "@/lib/server/pipeline/assemble";
@@ -208,6 +208,36 @@ export async function newProjectAction(f: FormData) {
   });
 }
 
+/**
+ * The Create page (Figma "1 · Create"). "Edit manually instead" opens the project in
+ * Manual mode, exactly like Start. "Create & post automatically" needs the heads-up
+ * acknowledged, then drafts the storyboard, approves it and posts when the video is ready.
+ */
+export async function createVideoAction(f: FormData) {
+  const started = Date.now();
+  const { user, businessId } = await requireUser();
+  const automatic = s(f, "mode") === "auto";
+  await act("/dashboard", async () => {
+    if (automatic && !b(f, "acknowledged")) throw new UserError("Tick the box to acknowledge the heads-up, or choose Edit manually instead.");
+    const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt") });
+    const title = s(f, "title").slice(0, 80);
+    if (title) await q("UPDATE projects SET title = $2, updated_at = now() WHERE id = $1", [p.id, title]);
+    if (!automatic) return `/projects/${p.id}`;
+    await q("UPDATE projects SET autopilot = true WHERE id = $1", [p.id]);
+    await audit(user.id, "autopilot.acknowledged", "project", p.id);
+    try {
+      const v = await sb.generateStoryboard(p.id, user.id);
+      await sb.approveVersion(p.id, businessId, v.version, user.id);
+    } catch (e) {
+      // Nothing was rendered: fall back to Manual mode so the owner can fix it and approve.
+      await q("UPDATE projects SET autopilot = false WHERE id = $1", [p.id]);
+      return withParam(`/projects/${p.id}`, "warn", `Rample could not finish this one automatically, so it is open in Manual mode. ${messageOf(e)}`);
+    }
+    if (driveNeeded()) after(() => driveAndChain(p.id, 0, started + FUNCTION_BUDGET_MS));
+    return withParam(`/projects/${p.id}`, "ok", "Your video is being created. It will post to Instagram Reels when it is ready.");
+  });
+}
+
 export async function suggestIdeasAction() {
   const { user, businessId } = await requireUser();
   await act("/dashboard#ideas", async () => {
@@ -254,11 +284,21 @@ export async function generateStoryboardAction(f: FormData) {
   });
 }
 
+/** An optional "back" path, kept inside this project's pages (e.g. the Edit shot page). */
+function projectBack(f: FormData, id: string): string {
+  const back = s(f, "back");
+  return back && (back === `/projects/${id}` || back.startsWith(`/projects/${id}/`) || back.startsWith(`/projects/${id}?`)) ? back : `/projects/${id}`;
+}
+
 export async function reviseChatAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
-  await act(`/projects/${id}`, async () => {
-    await sb.reviseByChat(id, businessId, user.id, s(f, "instruction"));
+  const back = projectBack(f, id);
+  await act(back, async () => {
+    // From the Edit shot page the change is scoped to that one shot.
+    const scene = Number(s(f, "scene_order"));
+    const instruction = s(f, "instruction");
+    await sb.reviseByChat(id, businessId, user.id, scene > 0 && instruction ? `In scene ${scene} only: ${instruction}` : instruction);
   });
 }
 
@@ -272,6 +312,8 @@ export async function reviseInlineAction(f: FormData) {
     const dur = s(f, "duration_s");
     const bg = s(f, "background_asset_id");
     const tr = s(f, "treatment");
+    const mp = f.get("motion_prompt");
+    if (mp !== null && String(mp).trim()) edit.motion_prompt = String(mp).trim().slice(0, 600);
     if (vo !== null) edit.voiceover = String(vo);
     if (ost !== null) edit.on_screen_text = String(ost);
     if (dur) edit.duration_s = Number(dur);
@@ -340,6 +382,24 @@ export async function postManualAction(f: FormData) {
     const r = await approveForPosting(fv.id, "manual", { passed: true, detail: "owner posted from the dashboard", by: user.id });
     if (!r.queued) throw new UserError(`Not posted: ${r.checks.filter((c) => !c.passed).map((c) => c.detail).join("; ")}`);
     return withParam(back, "ok", "Queued to post on Instagram.");
+  });
+}
+
+/** Posting results: put a failed Instagram post back in the queue, on the current connection. */
+export async function retryPostAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const back = s(f, "back") || "/dashboard";
+  await act(back, async () => {
+    const { fv } = await videoForOwner(s(f, "final_video_id"), businessId);
+    const conn = await liveConnection(businessId);
+    if (!conn || conn.status !== "connected") throw new UserError("Reconnect Instagram first, then press Retry.");
+    const rows = await q<{ id: string }>(
+      "UPDATE publish_jobs SET status = 'queued', attempt_number = 0, error = NULL, next_attempt_at = now(), connection_id = $2 WHERE final_video_id = $1 AND status = 'failed' AND platform_post_id IS NULL RETURNING id",
+      [fv.id, conn.id],
+    );
+    if (!rows.length) throw new UserError("There is no failed post to retry.");
+    await audit(user.id, "publish.retried", "final_video", fv.id);
+    return withParam(back, "ok", "Posting again. Retrying does not render anything new.");
   });
 }
 
