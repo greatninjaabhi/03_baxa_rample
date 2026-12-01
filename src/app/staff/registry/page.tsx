@@ -4,7 +4,7 @@ import { Submit } from "@/components/Submit";
 import { ROUTER_TAGS, SHOT_TYPES } from "@/lib/core/vocab";
 import { requireSignedIn } from "@/lib/server/auth";
 import { q, todayIso } from "@/lib/server/db";
-import { getPins, getRegistry, registryMeta } from "@/lib/server/repo";
+import { getPins, getRegistry } from "@/lib/server/repo";
 import { qaStats } from "@/lib/server/pipeline/qa";
 
 function durations(m: { allowed_durations: number[]; min_duration: number; max_duration: number }) {
@@ -14,7 +14,7 @@ function durations(m: { allowed_durations: number[]; min_duration: number; max_d
 export default async function Registry({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   await requireSignedIn();
   const sp = await searchParams;
-  const [models, pins, meta, qa] = await Promise.all([getRegistry(), getPins(), registryMeta(), qaStats()]);
+  const [models, pins, qa] = await Promise.all([getRegistry(), getPins(), qaStats()]);
   const today = todayIso();
   const active = models.filter((m) => m.enabled && m.status !== "not_usable");
   const name = (id: string | null) => models.find((m) => m.model_id === id)?.display_name ?? id ?? "";
@@ -30,7 +30,7 @@ export default async function Registry({ searchParams }: { searchParams: Promise
     <>
       <h1>Model registry</h1>
       <p className="muted">
-        Every scene of every video is an AI-animated clip from one of these top models. For each scene, Claude picks the model that will give the
+        Every scene of every video is an AI-animated clip from one of these top models. For each scene, Rample picks the model that will give the
         best-looking result for that exact shot. <strong>Cost is never a factor</strong>; only quality is. There are no still photos or zoom effects.
       </p>
       <Flash searchParams={sp} />
@@ -86,23 +86,13 @@ export default async function Registry({ searchParams }: { searchParams: Promise
         ))}
       </div>
 
-      <h2>How a model is chosen for each scene</h2>
-      <div className="card small">
-        <ol style={{ margin: 0 }}>
-          <li>Only active models above are considered. Each must animate from the scene&apos;s photo in 9:16 and cover the scene&apos;s length.</li>
-          <li>Claude matches the shot (hands, faces, products, interiors, light, camera moves) to each model&apos;s strengths and picks the one that will look best.</li>
-          <li>Claude rewrites the motion prompt for that model&apos;s guidelines. Another model is kept as a fallback if a render fails.</li>
-          <li>Price and speed are ignored completely. Registry version {meta.global_version}.</li>
-        </ol>
-      </div>
-
       <h2 id="pins">Always use a model for a shot type (optional)</h2>
       <div className="card stack">
-        <p className="small muted">A pin skips Claude for that shot type and always uses the chosen model. Leave this empty to let Claude pick the best model per scene.</p>
-        <ul className="small">{pins.length === 0 ? <li>No pins. Claude picks per scene.</li> : pins.map((p) => <li key={p.shot_type}>{p.shot_type.replace(/_/g, " ")} → {name(p.model_id)}{p.fallback_model_id ? ` (fallback ${name(p.fallback_model_id)})` : ""}</li>)}</ul>
+        <p className="small muted">A pin skips Rample's automatic choice for that shot type and always uses the chosen model. Leave this empty to let Rample pick the best model per scene.</p>
+        <ul className="small">{pins.length === 0 ? <li>No pins. Rample picks per scene.</li> : pins.map((p) => <li key={p.shot_type}>{p.shot_type.replace(/_/g, " ")} → {name(p.model_id)}{p.fallback_model_id ? ` (fallback ${name(p.fallback_model_id)})` : ""}</li>)}</ul>
         <form action={pinAction} className="row" style={{ flexWrap: "wrap" }}>
           <select name="shot_type">{SHOT_TYPES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
-          <select name="model_id"><option value="">(no pin: Claude picks)</option>{active.map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
+          <select name="model_id"><option value="">(no pin: Rample picks)</option>{active.map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
           <select name="fallback_model_id"><option value="">(automatic fallback)</option>{active.map((m) => <option key={m.model_id} value={m.model_id}>{m.display_name}</option>)}</select>
           <Submit>Save</Submit>
         </form>

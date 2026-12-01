@@ -156,9 +156,9 @@ async function structured<S extends z.ZodType>(
     messages: [{ role: "user", content }],
   });
   await recordClaudeUsage(res, purpose); // billed even when the answer is rejected below
-  if (res.stop_reason === "refusal") throw new AiError("Claude declined this request.");
-  if (res.stop_reason === "max_tokens") throw new AiError("Claude's answer was cut off.");
-  if (!res.parsed_output) throw new AiError("Claude returned output that did not match the schema.");
+  if (res.stop_reason === "refusal") throw new AiError("Rample declined this request.");
+  if (res.stop_reason === "max_tokens") throw new AiError("Rample's answer was cut off.");
+  if (!res.parsed_output) throw new AiError("Rample returned output that did not match the schema.");
   return res.parsed_output as z.infer<S>;
 }
 

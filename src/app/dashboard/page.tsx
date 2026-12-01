@@ -109,9 +109,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <span className="badge">{v.origin === "auto" ? "Scheduled" : v.origin === "suggested" ? "Suggested idea" : "Manual"}</span>
               </div>
               <div className="small muted">{fmtDate(v.created_at)}</div>
-              <div className="small" title={`Video renders ${fmtUsd(costOf(v.project_id).video)} + Claude ${fmtUsd(costOf(v.project_id).claude)} + voice ${fmtUsd(costOf(v.project_id).voice)}`}>
+              <div className="small" title={`Video renders ${fmtUsd(costOf(v.project_id).video)} + Rample ${fmtUsd(costOf(v.project_id).claude)} + voice ${fmtUsd(costOf(v.project_id).voice)}`}>
                 <strong>{fmtUsd(costOf(v.project_id).total)}</strong> API cost
-                <span className="muted"> (video {fmtUsd(costOf(v.project_id).video)} · Claude {fmtUsd(costOf(v.project_id).claude)} · voice {fmtUsd(costOf(v.project_id).voice)})</span>
+                <span className="muted"> (video {fmtUsd(costOf(v.project_id).video)} · Rample {fmtUsd(costOf(v.project_id).claude)} · voice {fmtUsd(costOf(v.project_id).voice)})</span>
               </div>
             </Link>
           ))}
@@ -130,7 +130,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <td>{p.origin === "auto" ? "Automatic" : p.origin === "suggested" ? "Suggested" : "Manual"}</td>
                   <td><span className={badgeClass(p.status)}>{STATUS_LABEL[p.status] ?? p.status}</span></td>
                   <td>{p.current_version}</td>
-                  <td title={`Video renders ${fmtUsd(costOf(p.id).video)} + Claude ${fmtUsd(costOf(p.id).claude)} + voice ${fmtUsd(costOf(p.id).voice)}`}>{fmtUsd(costOf(p.id).total)}</td>
+                  <td title={`Video renders ${fmtUsd(costOf(p.id).video)} + Rample ${fmtUsd(costOf(p.id).claude)} + voice ${fmtUsd(costOf(p.id).voice)}`}>{fmtUsd(costOf(p.id).total)}</td>
                   <td className="small">{fmtDate(p.created_at)}</td>
                 </tr>
               ))}
