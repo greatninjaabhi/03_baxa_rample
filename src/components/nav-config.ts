@@ -1,4 +1,4 @@
-// Navigation map for the shell: top tabs, the icon rail and each section's sub-nav.
+// Navigation map: every tab lives in the top bar, grouped by section.
 export type SectionId = "studio" | "marketing" | "library" | "team";
 
 export interface SubItem { id: string; href: string; label: string }
@@ -36,19 +36,40 @@ export const SECTIONS: Record<SectionId, { label: string; items: SubItem[] }> = 
   },
 };
 
-export const TOP_TABS = [
-  { href: "/dashboard", label: "Studio", match: ["/dashboard", "/drafts", "/projects"] },
-  { href: "/marketing", label: "Marketing", match: ["/marketing", "/calendar"] },
-  { href: "/onboarding", label: "Library", match: ["/onboarding", "/profile"] },
-  { href: "/posted", label: "Analysis", match: ["/posted"] },
-];
+export interface TopTab { href: string; label: string; match: string[] }
 
-export const RAIL = [
-  { href: "/marketing", label: "Marketing · Automatic Mode", icon: "grid", match: ["/marketing", "/calendar"] },
-  { href: "/dashboard", label: "Content Studio", icon: "folder", match: ["/dashboard", "/drafts", "/posted", "/projects"] },
-  { href: "/profile", label: "Business profile", icon: "doc", match: ["/profile"] },
-  { href: "/onboarding", label: "Photo library", icon: "image", match: ["/onboarding"] },
-  { href: "/staff/review", label: "Team tools: Review, Models, Ops", icon: "gear", match: ["/staff"] },
+/** The top bar's tabs, one group per section (a thin divider separates groups). */
+export const TOP_GROUPS: { section: SectionId; tabs: TopTab[] }[] = [
+  {
+    section: "studio",
+    tabs: [
+      { href: "/dashboard", label: "Create", match: ["/dashboard"] },
+      { href: "/drafts", label: "Draft", match: ["/drafts", "/projects"] },
+      { href: "/posted", label: "Posted", match: ["/posted"] },
+    ],
+  },
+  {
+    section: "marketing",
+    tabs: [
+      { href: "/marketing", label: "Automatic", match: ["/marketing"] },
+      { href: "/calendar", label: "Calendar", match: ["/calendar"] },
+    ],
+  },
+  {
+    section: "library",
+    tabs: [
+      { href: "/onboarding", label: "Photos", match: ["/onboarding"] },
+      { href: "/profile", label: "Profile", match: ["/profile"] },
+    ],
+  },
+  {
+    section: "team",
+    tabs: [
+      { href: "/staff/review", label: "Review", match: ["/staff/review"] },
+      { href: "/staff/registry", label: "Models", match: ["/staff/registry"] },
+      { href: "/staff/ops", label: "Ops", match: ["/staff/ops"] },
+    ],
+  },
 ];
 
 export const isActive = (path: string, match: string[]) => match.some((m) => path === m || path.startsWith(`${m}/`));

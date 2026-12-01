@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { Icon } from "@/components/Icon";
-import { Rail, TopNav } from "@/components/NavLinks";
+import { TopNav } from "@/components/NavLinks";
 import { ReviewBanner } from "@/components/ReviewBanner";
 import { reviewIssueCount } from "@/lib/server/pipeline/review";
 import { currentUser } from "@/lib/server/auth";
@@ -23,7 +23,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <span className="brand-mark" aria-hidden="true">R</span>
               Rample.ai
             </Link>
-            {user && <TopNav />}
+            {user && <TopNav reviewCount={reviewCount} />}
             {user && (
               <div className="top-actions">
                 <Link href="/dashboard#how" className="icon-btn" title="How it works" aria-label="How it works"><Icon name="help" /></Link>
@@ -48,7 +48,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         </header>
         {user ? (
           <div className="shell">
-            <Rail reviewCount={reviewCount} />
             <main>
               <ReviewBanner count={reviewCount} />
               {children}

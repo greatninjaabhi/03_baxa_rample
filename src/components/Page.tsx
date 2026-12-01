@@ -1,14 +1,12 @@
 import Link from "next/link";
-import { reviewIssueCount } from "@/lib/server/pipeline/review";
 import { SECTIONS, type SectionId } from "./nav-config";
 
 /**
- * Page frame from the Figma: section sub-nav (e.g. Create / Draft / Posted),
- * breadcrumb, title and header actions, then the page body.
+ * Page frame: breadcrumb, title and header actions, then the page body.
+ * The section's tabs live in the top bar (NavLinks.tsx).
  */
-export async function Page({
+export function Page({
   section,
-  active,
   crumbs,
   title,
   actions,
@@ -16,6 +14,7 @@ export async function Page({
   children,
 }: {
   section: SectionId;
+  /** Which tab this page is; the top bar works it out from the URL, so this is informational. */
   active?: string;
   crumbs?: (string | { label: string; href: string })[];
   title: React.ReactNode;
@@ -24,19 +23,9 @@ export async function Page({
   children: React.ReactNode;
 }) {
   const s = SECTIONS[section];
-  const reviewCount = section === "team" ? await reviewIssueCount().catch(() => 0) : 0;
   const trail = crumbs ?? [s.label];
   return (
     <div className="page">
-      <nav className="subnav" aria-label={s.label}>
-        <div className="subnav-label">{s.label}</div>
-        {s.items.map((i) => (
-          <Link key={i.id} href={i.href} className={i.id === active ? "active" : undefined} aria-current={i.id === active ? "page" : undefined}>
-            {i.label}
-            {i.id === "review" && reviewCount > 0 && <span className="nav-count" aria-label={`${reviewCount} need${reviewCount === 1 ? "s" : ""} review`}>{reviewCount}</span>}
-          </Link>
-        ))}
-      </nav>
       <div className="page-main">
         <div className="page-head">
           <div>
