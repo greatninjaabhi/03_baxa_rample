@@ -33,6 +33,7 @@ export interface Project {
   failure_reason: string | null;
   deleted_at: Date | null;
   created_at: Date;
+  updated_at: Date;
   /** "Create & post automatically" from the Create page; false for every other project. */
   autopilot?: boolean;
   idea_context: { why?: string | null; rationale?: string | null; calendar?: { id: string; name?: string } | null; score?: number; breakdown?: Record<string, unknown>; post_date?: string };
@@ -170,7 +171,7 @@ async function briefWarnings(p: Project, brief: Brief): Promise<string[]> {
   return r.ok ? [] : r.unsupported.map((u) => `${u.field}: "${u.raw}" has no source. Remove it or add it to your profile or an active promotion.`);
 }
 
-export async function createManualProject(input: { businessId: string; actor: string; prompt: string; origin?: "manual" | "suggested"; conceptId?: string | null; prefilledBrief?: Brief | null }): Promise<Project> {
+export async function createManualProject(input: { businessId: string; actor: string; prompt: string; origin?: "manual" | "suggested"; conceptId?: string | null; prefilledBrief?: Brief | null; deferBrief?: boolean }): Promise<Project> {
   const prompt = input.prompt.trim();
   if (!prompt && !input.prefilledBrief) throw new UserError("Describe the video in one line.");
   if (prompt.length > 500) throw new UserError("Keep the idea under 500 characters.");
@@ -189,7 +190,8 @@ export async function createManualProject(input: { businessId: string; actor: st
   await audit(input.actor, "project.created", "project", id, { origin: input.origin ?? "manual" });
   if (input.prefilledBrief) {
     await saveBrief(id, input.prefilledBrief, null);
-  } else {
+  } else if (!input.deferBrief) {
+    // With deferBrief the caller writes the brief in the background, so the request answers at once.
     await improveBrief(id);
   }
   return getProject(id);

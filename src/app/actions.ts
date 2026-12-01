@@ -15,6 +15,7 @@ import { recordExport } from "@/lib/server/pipeline/assemble";
 import { endSteer, pickConcept, setSteer, suggestIdeas, ConceptFailure } from "@/lib/server/pipeline/concepts";
 import { editCaption, submitFeedback, videoForOwner } from "@/lib/server/pipeline/feedback";
 import { deleteProject } from "@/lib/server/pipeline/projects";
+import { prepareProject } from "@/lib/server/pipeline/prepare";
 import { approveForPosting } from "@/lib/server/pipeline/publish";
 import * as registry from "@/lib/server/pipeline/registry";
 import * as review from "@/lib/server/pipeline/review";
@@ -208,10 +209,22 @@ export async function newProjectAction(f: FormData) {
   });
 }
 
+/** Runs prepareProject after the response, then keeps an approved video's render moving. */
+async function prepareInBackground(projectId: string, businessId: string, actor: string, started: number): Promise<void> {
+  try {
+    const outcome = await prepareProject(projectId, businessId, actor, messageOf);
+    if (outcome === "approved" && driveNeeded()) await driveAndChain(projectId, 0, started + FUNCTION_BUDGET_MS);
+  } catch (e) {
+    console.error("[prepare]", projectId, e);
+  }
+}
+
 /**
  * The Create page (Figma "1 · Create"). "Edit manually instead" opens the project in
  * Manual mode, exactly like Start. "Create & post automatically" needs the heads-up
  * acknowledged, then drafts the storyboard, approves it and posts when the video is ready.
+ * Both answer at once and do the Claude work in the background (prepareInBackground):
+ * Next.js runs one server action at a time, so a long action would block every tab.
  */
 export async function createVideoAction(f: FormData) {
   const started = Date.now();
@@ -219,22 +232,39 @@ export async function createVideoAction(f: FormData) {
   const automatic = s(f, "mode") === "auto";
   await act("/dashboard", async () => {
     if (automatic && !b(f, "acknowledged")) throw new UserError("Tick the box to acknowledge the heads-up, or choose Edit manually instead.");
-    const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt") });
+    const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt"), deferBrief: true });
     const title = s(f, "title").slice(0, 80);
     if (title) await q("UPDATE projects SET title = $2, updated_at = now() WHERE id = $1", [p.id, title]);
-    if (!automatic) return `/projects/${p.id}`;
-    await q("UPDATE projects SET autopilot = true WHERE id = $1", [p.id]);
-    await audit(user.id, "autopilot.acknowledged", "project", p.id);
-    try {
-      const v = await sb.generateStoryboard(p.id, user.id);
-      await sb.approveVersion(p.id, businessId, v.version, user.id);
-    } catch (e) {
-      // Nothing was rendered: fall back to Manual mode so the owner can fix it and approve.
-      await q("UPDATE projects SET autopilot = false WHERE id = $1", [p.id]);
-      return withParam(`/projects/${p.id}`, "warn", `Rample could not finish this one automatically, so it is open in Manual mode. ${messageOf(e)}`);
+    if (automatic) {
+      await q("UPDATE projects SET autopilot = true WHERE id = $1", [p.id]);
+      await audit(user.id, "autopilot.acknowledged", "project", p.id);
     }
-    if (driveNeeded()) after(() => driveAndChain(p.id, 0, started + FUNCTION_BUDGET_MS));
-    return withParam(`/projects/${p.id}`, "ok", "Your video is being created. It will post to Instagram Reels when it is ready.");
+    after(() => prepareInBackground(p.id, businessId, user.id, started));
+    return `/projects/${p.id}`;
+  });
+}
+
+/** Re-runs the background preparation after it failed or stalled. */
+export async function retryPrepareAction(f: FormData) {
+  const started = Date.now();
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    const p = await sb.getProject(id);
+    if (p.business_id !== businessId) throw new NotFoundError("Project not found.");
+    await q("UPDATE projects SET failure_reason = NULL, updated_at = now() WHERE id = $1", [id]);
+    after(() => prepareInBackground(id, businessId, user.id, started));
+  });
+}
+
+/** After an automatic attempt failed: stop trying and continue in Manual mode. */
+export async function continueManuallyAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`/projects/${id}`, async () => {
+    const r = await q("UPDATE projects SET autopilot = false, failure_reason = NULL, updated_at = now() WHERE id = $1 AND business_id = $2 RETURNING id", [id, businessId]);
+    if (!r.length) throw new NotFoundError("Project not found.");
+    await audit(user.id, "autopilot.cancelled", "project", id);
   });
 }
 

@@ -27,6 +27,7 @@ const { createUser } = await import("@/lib/server/accounts");
 const { uploadPhoto } = await import("@/lib/server/pipeline/assets");
 const sb = await import("@/lib/server/pipeline/storyboard");
 const drive = await import("@/lib/server/drive");
+const { prepareProject } = await import("@/lib/server/pipeline/prepare");
 const social = await import("@/lib/server/pipeline/social");
 const { tick } = await import("@/lib/server/jobs");
 const { latestFinalVideo, restyleVideo } = await import("@/lib/server/pipeline/assemble");
@@ -40,12 +41,17 @@ function photo(name: string): Buffer {
   return fs.readFileSync(f);
 }
 
-/** What createVideoAction does for each button, without the redirect. */
+/** What createVideoAction does for each button: create at once, then prepare in the background. */
 async function makeVideo(autopilot: boolean): Promise<string> {
-  const p = await sb.createManualProject({ businessId, actor: owner.id, prompt: "Show off the shop" });
+  const p = await sb.createManualProject({ businessId, actor: owner.id, prompt: "Show off the shop", deferBrief: true });
+  expect(p.improved_brief).toBeNull(); // the request does no Claude work
   if (autopilot) await db.q("UPDATE projects SET autopilot = true WHERE id = $1", [p.id]);
-  const v = await sb.generateStoryboard(p.id, owner.id);
-  await sb.approveVersion(p.id, businessId, v.version, owner.id);
+  expect(await prepareProject(p.id, businessId, owner.id)).toBe(autopilot ? "approved" : "brief_ready");
+  if (!autopilot) {
+    // Edit manually instead: the owner drafts and approves the storyboard themselves.
+    const v = await sb.generateStoryboard(p.id, owner.id);
+    await sb.approveVersion(p.id, businessId, v.version, owner.id);
+  }
   expect(await drive.driveProject(p.id, Date.now() + 10 * 60_000)).toBe(false);
   return p.id;
 }
@@ -88,5 +94,24 @@ describe("Create & post automatically", () => {
     await db.q("UPDATE final_videos SET publish_state = 'not_posted' WHERE id = $1", [fv.id]);
     const again = await restyleVideo(id, businessId, owner.id, { text_mode: "captions" });
     expect(await db.q("SELECT 1 FROM publish_jobs WHERE final_video_id = $1", [again.id])).toHaveLength(0);
+  });
+
+  it("stores a background failure for the project page, and Try again resumes it", async () => {
+    const p = await sb.createManualProject({ businessId, actor: owner.id, prompt: "Show off the shop", deferBrief: true });
+    await db.q("UPDATE projects SET autopilot = true WHERE id = $1", [p.id]);
+    // Make the storyboard step fail: every photo is disabled, so there is nothing to build shots from.
+    await sb.improveBrief(p.id);
+    await db.q("UPDATE assets SET disabled = true WHERE business_id = $1", [businessId]);
+    expect(await prepareProject(p.id, businessId, owner.id)).toBe("failed");
+    const failed = await sb.getProject(p.id);
+    expect(failed.failure_reason).toMatch(/could not finish this one automatically\. Nothing was rendered/);
+    expect(await db.q("SELECT 1 FROM render_jobs WHERE project_id = $1", [p.id])).toHaveLength(0);
+    await db.q("UPDATE assets SET disabled = false WHERE business_id = $1", [businessId]);
+    expect(await prepareProject(p.id, businessId, owner.id)).toBe("approved");
+    const ok = await sb.getProject(p.id);
+    expect(ok.failure_reason).toBeNull();
+    expect(["rendering", "approved"]).toContain((await db.one<{ state: string }>("SELECT state FROM storyboard_versions WHERE project_id = $1", [p.id])).state);
+    expect(await prepareProject(p.id, businessId, owner.id)).toBe("approved"); // safe to run twice
+    expect(await prepareProject("proj_missing", businessId, owner.id)).toBe("gone");
   });
 });

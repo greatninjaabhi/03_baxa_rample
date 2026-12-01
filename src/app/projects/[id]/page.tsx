@@ -10,9 +10,11 @@ import {
   postManualAction,
   reviseChatAction,
   approvePlanAction,
+  continueManuallyAction,
   regenerateCaptionAction,
   restyleAction,
   retryPostAction,
+  retryPrepareAction,
   retryVoiceAction,
 } from "../../actions";
 import { normalizeCaptionStyle, PRESETS } from "@/lib/core/caption-style";
@@ -85,10 +87,18 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const posterSrc = fv?.poster_path ? signedUrl(fv.poster_path, 3600) : firstPhoto ? thumbUrl(firstPhoto.crop_path) : null;
   const runtime = Number(fv?.duration_s ?? shown?.runtime_s ?? 0);
 
+  // Rample is writing the brief (and, for Create & post automatically, the storyboard) in the background.
+  const beforeRender = !latest || ["draft", "revised"].includes(latest.state);
+  const prepFailed = Boolean(p.failure_reason) && ["brief", "storyboard"].includes(p.status) && beforeRender;
+  const preparing = !p.failure_reason && p.origin !== "auto" && (!brief || (p.autopilot && beforeRender));
+  const preparingAuto = preparing && p.autopilot;
+  const prepStalled = preparing && Date.now() - new Date(p.updated_at).getTime() > 4 * 60_000;
+
   // Which screen of the flow this project is on.
   type Stage = "brief" | "manual" | "generating" | "ready" | "posting" | "posted";
   let stage: Stage;
-  if (!latest) stage = "brief";
+  if (preparingAuto) stage = "generating";
+  else if (!latest) stage = "brief";
   else if (sp.v || sp.view === "shots" || ["draft", "revised"].includes(latest.state)) stage = "manual";
   else if (working || ["approved", "rendering", "in_review"].includes(latest.state) || !fv?.file_path) stage = "generating";
   else if (sp.view === "results" || fv.publish_state === "posted") stage = "posted";
@@ -227,7 +237,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       <div className="split">
         <div className="card">
           <div className="card-head"><h3>Brief</h3><span className="badge accent">Step 1 of 2 · then the storyboard</span></div>
-          {!brief && <p className="muted">Rample is writing the brief for this video.</p>}
+          {!brief && !p.failure_reason && <p className="muted">Rample is writing the brief for this video. This page updates by itself; you can keep using the app meanwhile.</p>}
           {brief && (
             <>
               {p.brief_warnings.length > 0 && <div className="alert warn">{p.brief_warnings.map((w) => <div key={w}>{w}</div>)}</div>}
@@ -392,13 +402,13 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     const stuck = scenes.some((s) => ["failed", "needs_review"].includes(s.render_status)) || p.status === "needs_review" || p.status === "failed";
     const assembled = Boolean(fv?.file_path && shown && fv.storyboard_version_id === shown.id);
     const qaDone = assembled || ["assembling", "complete"].includes(p.status);
-    const pct = assembled ? 100 : p.status === "assembling" ? 90 : p.status === "qa" ? 80 : Math.round(10 + (total ? (60 * doneScenes) / total : 0));
+    const pct = preparingAuto ? (brief ? 6 : 3) : assembled ? 100 : p.status === "assembling" ? 90 : p.status === "qa" ? 80 : Math.round(10 + (total ? (60 * doneScenes) / total : 0));
     const b = await getBusiness(businessId);
     const emailOn = Boolean(b.notify_email) && (b.notify_prefs as Record<string, boolean> | undefined)?.posted !== false;
     type StepState = "done" | "active" | "waiting" | "failed";
     const steps: { title: string; sub: string; state: StepState }[] = [
-      { title: "Writing the script", sub: "Based on your prompt and photos", state: "done" },
-      { title: "Generating shots", sub: total ? `${doneScenes} of ${total} shots created` : "Waiting for the storyboard", state: doneScenes === total && total > 0 ? "done" : stuck ? "failed" : "active" },
+      { title: "Writing the script", sub: preparingAuto ? (brief ? "Drafting the shots and voiceover" : "Writing the brief from your prompt and photos") : "Based on your prompt and photos", state: preparingAuto ? "active" : "done" },
+      { title: "Generating shots", sub: total ? `${doneScenes} of ${total} shots created` : "Waiting for the storyboard", state: preparingAuto ? "waiting" : doneScenes === total && total > 0 ? "done" : stuck ? "failed" : "active" },
       { title: "Checking the clips", sub: "Looking for visible problems before assembly", state: qaDone ? "done" : p.status === "qa" ? "active" : "waiting" },
       { title: "Recording the voiceover and rendering the video", sub: "Matching narration to each shot, 1080×1920", state: assembled ? "done" : p.status === "assembling" ? "active" : "waiting" },
       p.autopilot
@@ -720,7 +730,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       title={TITLES[stage]}
       actions={actions}
     >
-      <AutoRefresh active={working || (stage === "posting" && publishJob?.status !== "failed")} />
+      <AutoRefresh active={working || preparing || (stage === "posting" && publishJob?.status !== "failed")} />
       <Flash searchParams={sp} />
       <div className="row small" style={{ marginBottom: 14 }}>
         <strong>{p.title}</strong>
@@ -730,6 +740,21 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       </div>
       {why && <p className="small"><strong>Why this idea:</strong> {why}.</p>}
       {p.failure_reason && <div className="alert error">{p.failure_reason}</div>}
+      {(prepFailed || prepStalled) && (
+        <div className="row" style={{ marginBottom: 14 }}>
+          {prepStalled && <span className="small muted">This is taking longer than expected.</span>}
+          <form action={retryPrepareAction}>
+            <input type="hidden" name="project_id" value={id} />
+            <Submit className="primary sm">Try again</Submit>
+          </form>
+          {p.autopilot && brief && (
+            <form action={continueManuallyAction}>
+              <input type="hidden" name="project_id" value={id} />
+              <Submit className="outline sm">Continue manually</Submit>
+            </form>
+          )}
+        </div>
+      )}
       {p.status === "needs_review" && (
         <div className="alert error" role="alert">
           <strong>This video has a problem and is stopped.</strong> <a href="/staff/review">Open the Review tab</a> to see what went wrong and fix it.
