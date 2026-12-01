@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { normalizeCaptionStyle, PRESETS } from "@/lib/core/caption-style";
 import { ApproveGate } from "@/components/ApproveGate";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Flash } from "@/components/Flash";
@@ -57,7 +56,6 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const run = p.run_id ? await maybe<{ status: string; created_at: Date }>("SELECT status, created_at FROM automation_runs WHERE id = $1", [p.run_id]) : null;
   const awaitingPlan = run?.status === "awaiting_plan";
   const why = p.idea_context?.why;
-  const usedStyle = fv?.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : null;
   const qaChecks = shown ? await q<{ scene_id: string; fidelity: number; issues: string[]; verdict: string; notes: string }>("SELECT * FROM visual_checks WHERE storyboard_version_id = $1 ORDER BY created_at DESC", [shown.id]) : [];
   const changeable = fv && fv.file_path && fv.publish_state !== "posted" && scenes.every((s) => s.clip_path);
   const brief = p.improved_brief;
@@ -105,8 +103,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   );
   const actions =
     stage === "manual" ? <><span className="btn blue sm" aria-hidden="true"><Icon name="pencil" size="sm" /> Manual mode</span>{deleteForm()}</>
-    : stage === "ready" ? <>{editable && <Link href={`${back}?view=shots`} className="btn outline"><Icon name="pencil" size="sm" /> Edit manually</Link>}{deleteForm()}</>
-    : stage === "posted" || stage === "posting" ? <><Link href="/dashboard" className="btn primary"><Icon name="plus" size="sm" /> Create new video</Link>{deleteForm()}</>
+    : stage === "ready" ? <><Link href={`${back}/editor`} className="btn outline"><Icon name="pencil" size="sm" /> Advanced editor</Link>{deleteForm()}</>
+    : stage === "posted" || stage === "posting" ? <><Link href={`${back}/editor`} className="btn ghost">Advanced editor</Link><Link href="/dashboard" className="btn primary"><Icon name="plus" size="sm" /> Create new video</Link>{deleteForm()}</>
     : stage === "brief" ? deleteForm()
     : null;
 
@@ -506,13 +504,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               )}
             </div>
             <div className="choice">
-              <div className="choice-head"><span className="radio" /> Edit</div>
-              {editable ? (
-                <>
-                  <p>Open manual mode to change shots, the voiceover and fine-tune each shot first. Approving the edit makes a new video.</p>
-                  <Link href={`${back}?view=shots`} className="btn outline block"><Icon name="pencil" size="sm" /> Edit</Link>
-                </>
-              ) : <p style={{ marginBottom: 0 }}>{p.origin === "auto" ? "Scheduled videos are not edited here. Rate it below and ask for a redo instead." : "Editing is locked right now."}</p>}
+              <div className="choice-head"><span className="radio" /> Change something</div>
+              <p>Change the words, voiceover, text style or a single scene, or just ask Rample. Only what you change is redone.</p>
+              <Link href={`${back}/editor`} className="btn outline block"><Icon name="pencil" size="sm" /> Open the advanced editor</Link>
             </div>
             <div className="row" style={{ marginTop: 16 }}>
               {downloadForm}
@@ -537,36 +531,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             ) : (
               <div className="card small"><strong>Caption</strong><p>{fv.caption}</p><p className="muted">{fv.hashtags.join(" ")}</p></div>
             )}
-            {fv.publish_state !== "posted" && (
-              <Form action="regenerateCaptionAction" className="card stack small">
-                <input type="hidden" name="project_id" value={id} />
-                <strong>Regenerate caption</strong>
-                <input name="instruction" type="text" maxLength={200} placeholder="Optional: shorter, more playful, mention the weekend" />
-                <Submit><Icon name="sparkle" size="sm" /> Write a new caption</Submit>
-              </Form>
-            )}
           </div>
           <div>
             {!approvalInChoice && feedbackForm}
             {feedbackCard}
-            {changeable && (
-              <Form action="restyleAction" className="card stack small">
-                <input type="hidden" name="project_id" value={id} />
-                <strong>Restyle the text</strong>
-                <span className="muted">Re-assembles from the clips you already have: no new renders and no extra voice cost.</span>
-                <div className="row">
-                  <select name="text_mode" defaultValue={usedStyle?.text_mode ?? "details_only"} aria-label="Text mode">
-                    <option value="details_only">Business details only</option>
-                    <option value="captions">Subtitles</option>
-                  </select>
-                  <select name="preset" defaultValue={usedStyle?.preset ?? ""} aria-label="Style">
-                    <option value="">Default style</option>
-                    {PRESETS.map((x) => <option key={x} value={x}>{x.replace(/_/g, " ")}</option>)}
-                  </select>
-                  <Submit>Re-assemble</Submit>
-                </div>
-              </Form>
-            )}
             {checksDetails}
           </div>
         </div>

@@ -132,6 +132,12 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
               <option value="1.1">Faster</option>
             </select>
           </label>
+          <label>Voiceover
+            <select name="mode" defaultValue={voice.mode}>
+              <option value="continuous">One voiceover across the whole video</option>
+              <option value="per_scene">A separate line for each scene</option>
+            </select>
+          </label>
         </div>
         <Submit>Use this voice</Submit>
       </Form>

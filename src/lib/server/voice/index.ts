@@ -203,3 +203,56 @@ export function videoVoiceStatus(scenes: VoiceStatus[]): VoiceStatus {
   if (scenes.includes("builtin")) return "builtin";
   return "ok";
 }
+
+export interface VideoVoice {
+  status: VoiceStatus;
+  /** Storage path of the audio (for Shotstack). */
+  storagePath: string | null;
+  /** Local file for assembly (null when there is no speech). */
+  localFile: string | null;
+  error: string | null;
+  durationMs: number | null;
+  words: { word: string; startMs: number; endMs: number }[] | null;
+  cached: boolean;
+}
+
+/**
+ * Continuous voiceover: the whole script read in one take and laid across the
+ * whole video, so there are no gaps or restarts between scenes. Cached by the
+ * script and voice settings (video_voiceovers), so a restyle or a caption edit
+ * never re-bills characters. It must fit the video (one faster take, then a
+ * clear message to shorten the script).
+ */
+export async function ensureVideoVoice(input: { script: string; maxMs: number; businessId: string; projectId: string | null; voice: VoiceSettings }): Promise<VideoVoice> {
+  const text = input.script.trim();
+  if (!text) return { status: "none", storagePath: null, localFile: null, error: null, durationMs: null, words: null, cached: false };
+  const hash = voiceHash(`video|${text}`, input.voice);
+  const hit = await maybe<{ path: string; ms: number; words: VideoVoice["words"]; provider: string }>("SELECT path, ms, words, provider FROM video_voiceovers WHERE hash = $1 AND business_id = $2", [hash, input.businessId]);
+  if (hit && hit.ms <= input.maxMs) {
+    const file = await localPath(hit.path).catch(() => null);
+    if (file) return { status: hit.provider === "builtin" ? "builtin" : "ok", storagePath: hit.path, localFile: file, error: null, durationMs: hit.ms, words: hit.words, cached: true };
+  }
+  const errors: string[] = [];
+  const order: ("elevenlabs" | "builtin")[] = elevenLabsConfigured() ? ["elevenlabs", "builtin"] : ["builtin"];
+  for (const provider of order) {
+    try {
+      const r = await synthesize({ text, voice: input.voice, businessId: input.businessId, sceneId: "video", projectId: input.projectId, maxDurationMs: input.maxMs, provider });
+      await q(
+        `INSERT INTO video_voiceovers (hash, business_id, path, ms, words, provider) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (hash) DO UPDATE SET path = $3, ms = $4, words = $5, provider = $6, created_at = now()`,
+        [hash, input.businessId, r.file, r.durationMs, r.words ? json(r.words) : null, provider],
+      );
+      const note = errors.length ? `ElevenLabs failed (${errors.join("; ")}); the built-in voice was used` : null;
+      return { status: provider === "elevenlabs" ? "ok" : "builtin", storagePath: r.file, localFile: await localPath(r.file), error: note, durationMs: r.durationMs, words: r.words ?? null, cached: false };
+    } catch (e) {
+      if (e instanceof LineTooLong) {
+        errors.push(`the voiceover takes ${(e.ms / 1000).toFixed(1)}s but there is room for ${(e.maxMs / 1000).toFixed(1)}s; shorten the script or make the video longer`);
+        break;
+      }
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const error = errors.join("; ").slice(0, 500) || "no voice provider is available";
+  if (input.projectId) await audit("assembly", "voiceover.failed", "project", input.projectId, { error, mode: "continuous" });
+  return { status: "failed", storagePath: null, localFile: null, error, durationMs: null, words: null, cached: false };
+}

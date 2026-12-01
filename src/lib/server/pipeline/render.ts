@@ -33,6 +33,12 @@ export interface RenderJob {
 
 const STALE_SUBMIT_MS = 10 * 60_000;
 
+/**
+ * Captions, subtitles and details are a separate layer drawn over the finished video
+ * (assembly.ts), so the animated clip itself must never contain any.
+ */
+export const NO_TEXT_IN_CLIP = "Do not add any captions, subtitles, titles, words or watermarks; keep any signage already in the photo unchanged.";
+
 /** Called right after a person's or a policy approval. */
 export async function startRender(versionId: string, initiatedBy: string, now = new Date()): Promise<void> {
   const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [versionId]);
@@ -169,7 +175,7 @@ export async function processQueuedJobs(now = new Date()): Promise<number> {
       link = await createPublicLink(crop.crop_path, 6 * 3600);
       const { requestId } = await getAdapter().submit({
         model,
-        prompt: String(job.input.prompt ?? scene.motion_prompt),
+        prompt: `${String(job.input.prompt ?? scene.motion_prompt).trim()} ${NO_TEXT_IN_CLIP}`,
         startImagePath: crop.crop_path,
         startImageUrl: link.url,
         sceneDurationS: Number(scene.duration_s),

@@ -8,11 +8,10 @@ import { blockHeight, FRAME, type TextBox } from "../../core/caption-style";
 import { config } from "../config";
 import { ffmpeg, tmpDir } from "./ffmpeg";
 
-/** One block of text drawn on a scene, positioned by caption-style.ts. */
+/** One block of text, positioned by caption-style.ts. */
 export interface DrawText {
   lines: string[];
   box: TextBox;
-  /** Seconds from the start of the scene. */
   startS: number;
   endS: number;
 }
@@ -24,18 +23,23 @@ export interface AssemblyScene {
   /** Local file: the AI-rendered clip. Every scene has one; there is no still-photo fallback. */
   clipFile: string | null;
   photoFile: string;
-  /** What to draw (details_only: verified details; captions: overlay and subtitles). */
-  texts: DrawText[];
   onScreenText: string;
   voiceover: string;
   voiceoverFile: string | null;
 }
+
+/** Text drawn over the finished video, on video time (seconds from the start). */
+export type Overlay = DrawText;
 
 export interface AssemblyInput {
   scenes: AssemblyScene[];
   logoFile: string | null;
   musicMood: string;
   outFile: string;
+  /** Captions and details: a layer on top of the animated clips, never part of them. */
+  overlays: Overlay[];
+  /** Continuous voiceover: one file across the whole video (scene voiceoverFile is then unused). */
+  voiceTrack?: { file: string; startS: number } | null;
 }
 
 const FPS = 30;
@@ -44,19 +48,19 @@ export { wrapText } from "../../core/caption-style";
 
 const ffColor = (hex: string, alpha = 1) => `0x${hex.replace("#", "")}@${Math.round(alpha * 100) / 100}`;
 
-/** FFmpeg drawtext filters for a scene, from the shared geometry (AM4-11). */
-function textFilters(dir: string, scene: AssemblyScene): string[] {
+/** FFmpeg drawtext filters for the overlay layer, from the shared geometry (AM4-11), on video time. */
+function overlayFilters(dir: string, overlays: Overlay[], totalS: number): string[] {
   const font = config.fontPath;
-  return scene.texts.map((t, i) => {
-    const f = path.join(dir, `txt${scene.order}-${i}.txt`);
+  return overlays.map((t, i) => {
+    const f = path.join(dir, `txt${i}.txt`);
     fs.writeFileSync(f, t.lines.join("\n"));
     const b = t.box;
-    const whole = t.startS <= 0 && t.endS >= scene.durationS;
+    const whole = t.startS <= 0 && t.endS >= totalS;
     return [
       `drawtext=fontfile=${font}:textfile=${f}:expansion=none:fontsize=${b.fontSize}:fontcolor=${ffColor(b.fontColor)}`,
       `line_spacing=${b.lineSpacing}:box=1:boxcolor=${ffColor(b.boxColor, b.boxOpacity)}:boxborderw=${b.boxBorder}`,
       `x=${b.areaX}+(${b.areaW}-text_w)/2:y=h*${b.yFrac}`,
-      ...(whole ? [] : [`enable='between(t\\,${t.startS}\\,${t.endS})'`]),
+      ...(whole ? [] : [`enable='between(t\\,${Math.max(0, t.startS)}\\,${t.endS})'`]),
     ].join(":");
   });
 }
@@ -69,7 +73,6 @@ async function renderSegment(dir: string, scene: AssemblyScene, logoFile: string
   const fit = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1";
   // The clip plays at its own speed, trimmed to the scene (held on its last frame if it is shorter).
   const clip = [fit, `fps=${FPS}`, `tpad=stop_mode=clone:stop_duration=${scene.durationS}`, `trim=duration=${scene.durationS}`, "setpts=PTS-STARTPTS"];
-  const text = textFilters(dir, scene);
   if (scene.treatment === "end_card") {
     // Closing call to action: the animated clip, darkened, with the logo and large text on top.
     const inputs = ["-i", scene.clipFile];
@@ -78,11 +81,11 @@ async function renderSegment(dir: string, scene: AssemblyScene, logoFile: string
       inputs.push("-loop", "1", "-framerate", String(FPS), "-t", String(scene.durationS), "-i", logoFile);
       graph += `;[1:v]scale=420:420:force_original_aspect_ratio=decrease[lg];[bg][lg]overlay=(W-w)/2:H*0.2[bg2]`;
     } else graph += `;[bg]null[bg2]`;
-    graph += `;[bg2]${[...text, "format=yuv420p"].join(",")}[v]`;
+    graph += `;[bg2]format=yuv420p[v]`;
     await ffmpeg([...inputs, "-filter_complex", graph, "-map", "[v]", ...enc]);
     return out;
   }
-  const vf = [...clip, ...text, "format=yuv420p"].join(",");
+  const vf = [...clip, "format=yuv420p"].join(",");
   await ffmpeg(["-i", scene.clipFile, "-vf", vf, ...enc]);
   return out;
 }
@@ -111,6 +114,9 @@ export async function assembleWithFfmpeg(input: AssemblyInput): Promise<void> {
     const total = input.scenes.reduce((s, x) => s + x.durationS, 0);
 
     const args = ["-i", video, ...musicSource(input.musicMood, total)];
+    // Captions and details are drawn here, once, over the whole video: they sit on top of the
+    // animated clips (which never contain them), so text and voice edits never re-animate a scene.
+    const drawn = overlayFilters(dir, input.overlays, total);
     // AM4-13 audio mix: each voiceover clip is normalized to a target loudness, and the
     // music is ducked under speech, instead of fixed gains. Voice lines fit their scene
     // (the voice service checks it), so nothing is trimmed mid-word.
@@ -118,7 +124,15 @@ export async function assembleWithFfmpeg(input: AssemblyInput): Promise<void> {
     const voiceLabels: string[] = [];
     let start = 0;
     let idx = 2;
-    for (const s of [...input.scenes].sort((a, b) => a.order - b.order)) {
+    if (input.voiceTrack) {
+      // Continuous voiceover: one take across the whole video, so there are no gaps between scenes.
+      args.push("-i", input.voiceTrack.file);
+      const ms = Math.round(input.voiceTrack.startS * 1000);
+      filters.push(`[${idx}:a]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${ms}|${ms},apad[v${idx}]`);
+      voiceLabels.push(`[v${idx}]`);
+      idx++;
+    }
+    for (const s of input.voiceTrack ? [] : [...input.scenes].sort((a, b) => a.order - b.order)) {
       if (s.voiceoverFile) {
         args.push("-i", s.voiceoverFile);
         const ms = Math.round(start * 1000);
@@ -144,7 +158,9 @@ export async function assembleWithFfmpeg(input: AssemblyInput): Promise<void> {
       filters.push("[mp][vkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[duck]");
       filters.push(`[duck][vmix]amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3,atrim=duration=${total}[a]`);
     }
-    await ffmpeg([...args, "-filter_complex", filters.join(";"), "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-t", String(total), "-movflags", "+faststart", input.outFile]);
+    const video_out = drawn.length ? ["-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"] : ["-map", "0:v", "-c:v", "copy"];
+    if (drawn.length) filters.push(`[0:v]${[...drawn, "format=yuv420p"].join(",")}[vout]`);
+    await ffmpeg([...args, "-filter_complex", filters.join(";"), ...video_out, "-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-t", String(total), "-movflags", "+faststart", input.outFile]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -175,6 +191,8 @@ export async function assembleWithShotstack(input: {
   scenes: (AssemblyScene & { clipUrl: string | null; photoUrl: string; voiceoverUrl: string | null })[];
   logoUrl: string | null;
   musicUrl: string | null;
+  overlays: Overlay[];
+  voiceTrackUrl?: { url: string; startS: number } | null;
 }): Promise<{ renderId: string }> {
   const key = process.env.SHOTSTACK_API_KEY!;
   const base = process.env.SHOTSTACK_API_BASE ?? "https://api.shotstack.io/edit/v1";
@@ -185,11 +203,12 @@ export async function assembleWithShotstack(input: {
   for (const s of [...input.scenes].sort((a, b) => a.order - b.order)) {
     if (!s.clipUrl) throw new Error(`Scene ${s.order} has no rendered clip; every scene must be an AI-animated clip.`);
     media.push({ asset: { type: "video", src: s.clipUrl, volume: 0 }, start, length: s.durationS, fit: "cover", ...(s.treatment === "end_card" ? { filter: "darken" } : {}) });
-    // The same geometry as the FFmpeg path (caption-style.ts), so the two cannot drift.
-    for (const t of s.texts) text.push(shotstackText(t, start));
-    if (s.voiceoverUrl) voice.push({ asset: { type: "audio", src: s.voiceoverUrl }, start, length: s.durationS });
+    if (!input.voiceTrackUrl && s.voiceoverUrl) voice.push({ asset: { type: "audio", src: s.voiceoverUrl }, start, length: s.durationS });
     start += s.durationS;
   }
+  // The same geometry as the FFmpeg path (caption-style.ts), so the two cannot drift.
+  for (const t of input.overlays) text.push(shotstackText(t, 0));
+  if (input.voiceTrackUrl) voice.push({ asset: { type: "audio", src: input.voiceTrackUrl.url }, start: input.voiceTrackUrl.startS, length: Math.max(0.1, start - input.voiceTrackUrl.startS) });
   const tracks: object[] = [{ clips: text }];
   if (input.logoUrl) {
     const last = input.scenes[input.scenes.length - 1];

@@ -48,7 +48,7 @@ const TEXT_RENDER_REQUEST = /\b(show|render|display|write|add|spell|print|animat
 
 export function validateStoryboard(
   scenes: SceneDraft[],
-  ctx: { assets: AssetEligibility[]; brief?: Pick<Brief, "offer"> | null },
+  ctx: { assets: AssetEligibility[]; brief?: Pick<Brief, "offer"> | null; voiceMode?: "continuous" | "per_scene" },
 ): StoryboardCheck {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -89,7 +89,8 @@ export function validateStoryboard(
     if (s.on_screen_text.length > LIMITS.overlayMaxChars) errors.push(`Scene ${n} overlay text is ${s.on_screen_text.length} characters; the limit is ${LIMITS.overlayMaxChars}.`);
     const words = countWords(s.voiceover);
     const maxWords = maxVoiceoverWords(d);
-    if (words > maxWords) errors.push(`Scene ${n} voiceover has ${words} words; at about ${LIMITS.voiceoverWordsPerSecond} words per second a ${d}s scene fits ${maxWords}.`);
+    // A continuous voiceover flows across cuts, so only the whole script has to fit (checked below).
+    if (ctx.voiceMode !== "continuous" && words > maxWords) errors.push(`Scene ${n} voiceover has ${words} words; at about ${LIMITS.voiceoverWordsPerSecond} words per second a ${d}s scene fits ${maxWords}.`);
     const asset = assetMap.get(s.background_asset_id);
     if (!s.background_asset_id) errors.push(`Scene ${n} has no background photo.`);
     else if (!asset) errors.push(`Scene ${n} uses unknown photo ${s.background_asset_id}.`);
@@ -103,6 +104,12 @@ export function validateStoryboard(
     if (TEXT_RENDER_REQUEST.test(s.motion_prompt) || extractFacts(s.motion_prompt).length > 0)
       errors.push(`Scene ${n} motion prompt asks the video model for text, prices, or logos; those are added in assembly only.`);
   });
+  if (ctx.voiceMode === "continuous") {
+    const words = scenes.reduce((n, s) => n + countWords(s.voiceover), 0);
+    const room = Math.max(0, runtimeOf(scenes) - 0.5);
+    const fits = maxVoiceoverWords(room);
+    if (words > fits) errors.push(`The voiceover has ${words} words; at about ${LIMITS.voiceoverWordsPerSecond} words per second a ${runtimeOf(scenes)}s video fits ${fits}.`);
+  }
   if (endCards > 1) errors.push(`The storyboard has ${endCards} end cards; at most one is allowed.`);
 
   const runtime = runtimeOf(scenes);

@@ -15,6 +15,7 @@ import { recordExport } from "@/lib/server/pipeline/assemble";
 import { endSteer, pickConcept, setSteer, suggestIdeas, ConceptFailure } from "@/lib/server/pipeline/concepts";
 import { editCaption, submitFeedback, videoForOwner } from "@/lib/server/pipeline/feedback";
 import { deleteProject } from "@/lib/server/pipeline/projects";
+import * as editor from "@/lib/server/pipeline/editor";
 import { prepareProject } from "@/lib/server/pipeline/prepare";
 import { approveForPosting } from "@/lib/server/pipeline/publish";
 import * as registry from "@/lib/server/pipeline/registry";
@@ -587,7 +588,7 @@ export async function saveVoiceAction(f: FormData) {
     const id = s(f, "voice_id");
     if (!VETTED_VOICES.some((v) => v.id === id)) throw new UserError("Choose one of the listed voices.");
     const before = normalizeVoice((await getBusiness(businessId)).voice);
-    const voice = normalizeVoice({ voice_id: id, style: s(f, "style"), speed: Number(s(f, "speed") || 1), stability: before.stability, similarity: before.similarity });
+    const voice = normalizeVoice({ voice_id: id, style: s(f, "style"), speed: Number(s(f, "speed") || 1), stability: before.stability, similarity: before.similarity, mode: s(f, "mode") || before.mode });
     await q("UPDATE business_profiles SET voice = $2 WHERE id = $1", [businessId, json(voice)]);
     await audit(user.id, "voice.updated", "business", businessId, voice);
     // Q15: a voice change applies from the next run and is announced on the status panel.
@@ -619,9 +620,10 @@ export async function retryVoiceAction(f: FormData) {
 export async function regenerateCaptionAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
-  await act(`/projects/${id}`, async () => {
+  const back = s(f, "back").startsWith(`/projects/${id}`) ? s(f, "back") : `/projects/${id}`;
+  await act(back, async () => {
     await sb.regenerateCaption(id, businessId, user.id, s(f, "instruction"));
-    return withParam(`/projects/${id}`, "ok", "New caption written.");
+    return withParam(back, "ok", "New caption written.");
   });
 }
 
@@ -811,4 +813,116 @@ export async function tickNowAction() {
     const r = await tick();
     return withParam("/staff/ops", "ok", `Tick: ${JSON.stringify(r)}`);
   });
+}
+
+// ------------------------------------------------------------- advanced editor
+
+const editorPage = (id: string) => `/projects/${id}/editor`;
+
+/** What the owner is told after an editor change: exactly what is redone, and what is not. */
+function editorOutcome(id: string, r: editor.EditorResult, started: number): string {
+  if (r.kind === "render") {
+    keepMoving(id, started);
+    const list = r.rerender.length === 1 ? `scene ${r.rerender[0]}` : `scenes ${r.rerender.join(", ")}`;
+    return withParam(editorPage(id), "ok", r.rerender.length ? `Re-animating ${list} only. Every other scene is reused; the new video will be ready in a few minutes.` : "Updating the video from the scenes you already have. No scene is re-animated.");
+  }
+  if (r.kind === "reassemble" && r.reassemble) {
+    const { versionId, style } = r.reassemble;
+    after(() => editor.reassembleForEditor(versionId, style));
+    return withParam(editorPage(id), "ok", "Updating the video from the scenes you already have. No scene is re-animated.");
+  }
+  if (r.kind === "saved") return withParam(editorPage(id), "ok", "Saved. The video itself did not need to change.");
+  return withParam(editorPage(id), "warn", "Nothing changed.");
+}
+
+function editorError(e: unknown): never {
+  if (e instanceof sb.ValidationFailure) throw new UserError(`The change was not made:\n${e.errors.map((x) => `• ${explainEditError(x)}`).join("\n")}`);
+  throw e;
+}
+
+/** Voiceover, on-screen text, text style and caption, saved from the editor's forms. */
+export async function editorSaveAction(f: FormData) {
+  const started = Date.now();
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(editorPage(id), async () => {
+    const scenes: sb.EditorSceneChange[] = [];
+    for (const [k, v] of f.entries()) {
+      const m = /^(vo|ost)_(\d+)$/.exec(k);
+      if (!m) continue;
+      const order = Number(m[2]);
+      let c = scenes.find((x) => x.scene_order === order);
+      if (!c) scenes.push((c = { scene_order: order }));
+      if (m[1] === "vo") c.voiceover = String(v);
+      else c.on_screen_text = String(v);
+    }
+    const pick = <T extends string>(key: string, allowed: readonly T[]) => (allowed.includes(s(f, key) as T) ? (s(f, key) as T) : undefined);
+    const style = f.has("text_mode")
+      ? { text_mode: pick("text_mode", ["details_only", "captions"] as const), preset: pick("preset", PRESETS), position: pick("position", ["lower", "middle", "upper"] as const), size: pick("size", ["small", "medium", "large"] as const), color: pick("color", ["light_on_dark", "dark_on_light", "brand"] as const) }
+      : undefined;
+    const cleanStyle = style ? Object.fromEntries(Object.entries(style).filter(([, v]) => v !== undefined)) : undefined;
+    try {
+      const r = await editor.applyEditorChange(id, businessId, user.id, {
+        note: s(f, "note") || "Edited in the advanced editor",
+        scenes,
+        voiceMode: pick("voice_mode", ["continuous", "per_scene"] as const),
+        style: cleanStyle as editor.EditorChange["style"],
+        caption: f.has("caption") ? { caption: s(f, "caption"), hashtags: s(f, "hashtags") } : undefined,
+      });
+      return editorOutcome(id, r, started);
+    } catch (e) {
+      editorError(e);
+    }
+  });
+}
+
+/** Redo a scene as it is, or replace it with a new description and/or photo. Only that scene is re-animated. */
+export async function editorSceneAction(f: FormData) {
+  const started = Date.now();
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(editorPage(id), async () => {
+    const order = Number(s(f, "scene_order"));
+    const replace = s(f, "op") === "replace";
+    const change: sb.EditorSceneChange = replace
+      ? { scene_order: order, motion_prompt: s(f, "description") || undefined, background_asset_id: s(f, "background_asset_id") || undefined, redo: true }
+      : { scene_order: order, redo: true };
+    if (replace && !change.motion_prompt && !change.background_asset_id) throw new UserError("Describe the new scene or pick a different photo.");
+    try {
+      const r = await editor.applyEditorChange(id, businessId, user.id, { note: replace ? `Replaced scene ${order}` : `New take of scene ${order}`, scenes: [change] });
+      return editorOutcome(id, r, started);
+    } catch (e) {
+      editorError(e);
+    }
+  });
+}
+
+/** "Ask Rample": plan the change (one Claude call) and show it before anything changes. */
+export async function editorAskAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`${editorPage(id)}#ask`, async () => {
+    const pending = await editor.planEdit(id, businessId, user.id, s(f, "instruction"));
+    const nothing = !pending.plan.scenes.length && !pending.plan.voice_mode && pending.plan.caption === null && pending.plan.hashtags === null && !pending.plan.text_style;
+    return withParam(`${editorPage(id)}#ask`, nothing ? "warn" : "ok", nothing ? pending.plan.cannot_do ?? "Rample did not find anything to change. Try saying it another way." : "Here is the plan. Check it, then apply it.");
+  });
+}
+
+export async function editorApplyPlanAction(f: FormData) {
+  const started = Date.now();
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`${editorPage(id)}#ask`, async () => {
+    try {
+      return editorOutcome(id, await editor.applyPendingEdit(id, businessId, user.id), started);
+    } catch (e) {
+      editorError(e);
+    }
+  });
+}
+
+export async function editorDiscardPlanAction(f: FormData) {
+  const { businessId } = await requireUser();
+  const id = s(f, "project_id");
+  await act(`${editorPage(id)}#ask`, async () => editor.discardPendingEdit(id, businessId));
 }

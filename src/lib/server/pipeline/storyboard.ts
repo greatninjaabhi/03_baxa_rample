@@ -11,6 +11,8 @@ import { sceneRouterTags } from "../../core/vocab";
 import { getAi, type AssetSummary, type IdeaContext, type RouterSceneInput } from "../ai";
 import { config } from "../config";
 import { inProjectScope } from "../usage";
+import type { VoiceMode } from "../../core/text-plan";
+import { effectiveVoiceMode } from "../voice/settings";
 import { audit } from "../audit";
 import { json, maybe, newId, one, q, tx, UserError } from "../db";
 import { assetEligibility, factSourcesFor, getAssets, getBusiness, getLibraryStatus, getPins, getRegistry, registryMeta, type Asset } from "../repo";
@@ -36,6 +38,12 @@ export interface Project {
   updated_at: Date;
   /** "Create & post automatically" from the Create page; false for every other project. */
   autopilot?: boolean;
+  /** Voiceover mode for this video; null follows the business default. */
+  voice_mode: VoiceMode | null;
+  /** Text style chosen for this video (restyle or advanced editor); null follows the business style. */
+  text_style: Record<string, unknown> | null;
+  /** "Ask Rample": a planned change waiting for the owner's OK. */
+  pending_edit: Record<string, unknown> | null;
   idea_context: { why?: string | null; rationale?: string | null; calendar?: { id: string; name?: string } | null; score?: number; breakdown?: Record<string, unknown>; post_date?: string };
 }
 
@@ -247,7 +255,7 @@ interface BuildResult {
 
 async function checkDraft(p: Project, brief: Brief, draft: StoryboardDraft, sources: FactSources): Promise<{ errors: string[]; warnings: string[]; scenes: (SceneDraft & { detail_text: string | null })[] }> {
   const scenes = await verifyDetailKinds(p, brief, normalizeScenes(draft.scenes.map((s) => ({ ...s, detail_kind: s.detail_kind ?? "none" }))));
-  const rules = validateStoryboard(scenes, { assets: await assetEligibility(p.business_id), brief });
+  const rules = validateStoryboard(scenes, { assets: await assetEligibility(p.business_id), brief, voiceMode: effectiveVoiceMode(p.voice_mode, (await getBusiness(p.business_id)).voice) });
   const facts = validateFacts(
     scenes.flatMap((s, i) => [
       { field: `scene ${i + 1} voiceover`, text: s.voiceover },
@@ -500,7 +508,7 @@ async function routeScenes(brief: Brief, scenes: (SceneDraft & { detail_text?: s
 
 async function persistVersion(input: {
   project: Project;
-  source: "generated" | "chat" | "inline" | "sent_back";
+  source: "generated" | "chat" | "inline" | "sent_back" | "editor";
   changeNote: string;
   parent: number | null;
   draft: StoryboardDraft;
@@ -670,7 +678,7 @@ export async function approveVersion(projectId: string, businessId: string, vers
   const ok = canApprove(v, latest?.version ?? 0);
   if (!ok.ok) throw new UserError(ok.reason!);
   // Re-validate against the library as it is now (a photo may have been deleted).
-  const check = validateStoryboard((await getScenes(v.id)).map(toDraft), { assets: await assetEligibility(p.business_id), brief: p.improved_brief });
+  const check = validateStoryboard((await getScenes(v.id)).map(toDraft), { assets: await assetEligibility(p.business_id), brief: p.improved_brief, voiceMode: effectiveVoiceMode(p.voice_mode, (await getBusiness(p.business_id)).voice) });
   if (check.errors.length) throw new ValidationFailure(check.errors);
   await q("UPDATE storyboard_versions SET state = 'approved', approval_type = 'person', approved_by = $2, approved_at = now() WHERE id = $1 AND state IN ('draft','revised')", [v.id, userId]);
   const approved = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [v.id]);
@@ -686,3 +694,88 @@ export async function buildAutomaticVersion(projectId: string): Promise<Version>
 }
 
 export { toDraft };
+
+/** One scene change from the advanced editor. Undefined fields stay as they are. */
+export interface EditorSceneChange {
+  scene_order: number;
+  voiceover?: string;
+  on_screen_text?: string;
+  duration_s?: number;
+  motion_prompt?: string;
+  background_asset_id?: string;
+  /** Re-animate this scene as it is, for a fresh take. */
+  redo?: boolean;
+}
+
+/** True when the change alters what the scene looks like, so its clip must be re-animated. */
+export function changesPicture(base: Pick<SceneRow, "duration_s" | "motion_prompt" | "background_asset_id">, c: EditorSceneChange): boolean {
+  return Boolean(
+    c.redo ||
+      (c.duration_s !== undefined && Number(c.duration_s) !== Number(base.duration_s)) ||
+      (c.motion_prompt !== undefined && c.motion_prompt.trim() !== base.motion_prompt.trim() && !base.motion_prompt.startsWith(c.motion_prompt.trim())) ||
+      (c.background_asset_id !== undefined && c.background_asset_id !== base.background_asset_id),
+  );
+}
+
+/**
+ * Advanced editor: a new version made from a finished one, approved by the owner.
+ * Every scene whose picture is unchanged keeps its animated clip (no render, no
+ * credits): text, captions and voiceover are a layer drawn on top at assembly.
+ * Only scenes with a new description, photo or duration, or a "redo", are
+ * re-animated. The caller starts the render (render.ts startRender).
+ */
+export async function editRenderedVersion(projectId: string, businessId: string, actor: string, baseVersionId: string, changes: EditorSceneChange[], opts: { note: string; caption?: Caption }): Promise<{ version: Version; rerender: number[] }> {
+  return inProjectScope(projectId, async () => {
+    const p = await getProject(projectId, businessId);
+    if (!p.improved_brief) throw new UserError("This video has no brief, so it cannot be edited here.");
+    const base = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1 AND project_id = $2", [baseVersionId, projectId]);
+    const prevScenes = await getScenes(base.id);
+    for (const c of changes) if (!prevScenes.some((s) => s.scene_order === c.scene_order)) throw new UserError(`There is no scene ${c.scene_order}.`);
+    const redo = new Set(changes.filter((c) => c.redo).map((c) => c.scene_order));
+    const scenes = prevScenes.map((s) => {
+      const d = toDraft(s);
+      const c = changes.find((x) => x.scene_order === s.scene_order);
+      if (!c) return d;
+      return {
+        ...d,
+        voiceover: c.voiceover ?? d.voiceover,
+        on_screen_text: c.on_screen_text ?? d.on_screen_text,
+        duration_s: c.duration_s ?? d.duration_s,
+        motion_prompt: c.motion_prompt?.trim() ? c.motion_prompt.trim().slice(0, 600) : d.motion_prompt,
+        background_asset_id: c.background_asset_id ?? d.background_asset_id,
+      };
+    });
+    const sources = await factSourcesForProject(p);
+    const check = await checkDraft(p, p.improved_brief, { title: p.title, music_mood: base.music_mood, rationale: base.rationale, scenes }, sources);
+    if (check.errors.length) throw new ValidationFailure(check.errors);
+    const routed = await routeScenes(p.improved_brief, check.scenes, await getAssets(p.business_id), prevScenes);
+    const registry = await getRegistry();
+    for (const r of routed) {
+      if (!redo.has(r.scene_order)) continue;
+      // A fresh take: same scene, no clip reuse; only this scene spends credits.
+      r.clip_path = null;
+      r.reused_from_scene_id = null;
+      const m = registry.find((x) => x.model_id === r.model_id);
+      r.est_credits = m ? sceneCredits(m, Number(r.duration_s)) : 0;
+    }
+    const caption = opts.caption ?? { caption: base.caption, hashtags: base.hashtags };
+    const version = await persistVersion({
+      project: p,
+      source: "editor",
+      changeNote: opts.note.slice(0, 300),
+      parent: base.version,
+      draft: { title: p.title, music_mood: base.music_mood, rationale: base.rationale, scenes: check.scenes },
+      routed,
+      warnings: check.warnings,
+      caption,
+      actor,
+      state: "revised",
+    });
+    const rerender = routed.filter((r) => !r.clip_path).map((r) => r.scene_order);
+    await q("UPDATE storyboard_versions SET state = 'approved', approval_type = 'person', approved_by = $2, approved_at = now() WHERE id = $1", [version.id, actor]);
+    // No scene re-animated: the visual check of the clips still holds.
+    if (!rerender.length) await q("UPDATE storyboard_versions SET qa_verdict = $2, qa_detail = $3 WHERE id = $1", [version.id, base.qa_verdict, base.qa_detail]);
+    await audit(actor, "editor.version", "storyboard_version", version.id, { base: base.version, rerender, note: opts.note.slice(0, 200) });
+    return { version: await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [version.id]), rerender };
+  });
+}

@@ -7,7 +7,7 @@ import { normalizeCaptionStyle, type CaptionStyle } from "../../core/caption-sty
 import { type DetailSources } from "../../core/details";
 import { isPromotionValid } from "../../core/facts";
 import { postTiming, fmtInZone } from "../../core/schedule";
-import { planTexts } from "../../core/text-plan";
+import { planOverlays, speechWindows, VOICE_LEAD_S, VOICE_TAIL_S, type VoiceMode } from "../../core/text-plan";
 import { LIMITS } from "../../core/vocab";
 import { audit, logCheck, notify } from "../audit";
 import { json, maybe, newId, one, q, todayIso, UserError } from "../db";
@@ -15,9 +15,9 @@ import { assembleWithFfmpeg, assembleWithShotstack, shotstackStatus, type Assemb
 import { posterFrame, probe, tmpDir } from "../media/ffmpeg";
 import { getBusiness, getPromotions, type Business } from "../repo";
 import { createPublicLink, localPath, putLocalFile } from "../storage";
-import { ensureSceneVoice, quotaProblem, videoVoiceStatus, type VoiceStatus } from "../voice";
+import { ensureSceneVoice, ensureVideoVoice, quotaProblem, videoVoiceStatus, type VideoVoice, type VoiceStatus } from "../voice";
 import { elevenLabsConfigured } from "../voice/elevenlabs";
-import { normalizeVoice } from "../voice/settings";
+import { effectiveVoiceMode, normalizeVoice } from "../voice/settings";
 import { getScenes, type Project, type SceneRow, type Version } from "./storyboard";
 
 export interface FinalVideo {
@@ -52,6 +52,8 @@ export interface FinalVideo {
   qa_detail: string | null;
   revision: number;
   reminder_sent_at: Date | null;
+  /** The voiceover mode this video was made with. */
+  voice_mode_used: "continuous" | "per_scene" | null;
 }
 
 async function lockProject(projectId: string): Promise<boolean> {
@@ -166,6 +168,17 @@ async function voiceScenes(scenes: SceneRow[], p: Project, b: Business): Promise
   return { voiced, status, detail: problems.length ? problems.join("; ").slice(0, 1000) : null };
 }
 
+/** The voiceover mode for a project: its own choice, else the business default (continuous). */
+export function voiceModeFor(p: Pick<Project, "voice_mode">, b: Pick<Business, "voice">): VoiceMode {
+  return effectiveVoiceMode(p.voice_mode, b.voice);
+}
+
+/** Continuous mode: the scene lines read as one script, in one take, across the whole video. */
+async function voiceVideo(scenes: SceneRow[], p: Project, b: Business, totalS: number): Promise<VideoVoice> {
+  const script = [...scenes].sort((a, c) => a.scene_order - c.scene_order).map((s) => s.voiceover.trim()).filter(Boolean).join(" ");
+  return ensureVideoVoice({ script, maxMs: Math.round((totalS - VOICE_LEAD_S - VOICE_TAIL_S) * 1000), businessId: b.id, projectId: p.id, voice: normalizeVoice(b.voice) });
+}
+
 export async function assembleVersion(versionId: string, attempt = 1, opts: { style?: CaptionStyle; now?: Date; reason?: string } = {}): Promise<FinalVideo> {
   const now = opts.now ?? new Date();
   const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [versionId]);
@@ -174,21 +187,37 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
   const scenes = await getScenes(versionId);
   const planned = scenes.reduce((s, x) => s + Number(x.duration_s), 0);
   // The business text mode and style apply to every video, automatic ones included; a restyle overrides them.
-  const style = opts.style ?? normalizeCaptionStyle(b.caption_style);
+  // A style chosen for this video (restyle or advanced editor) carries over to its later versions.
+  const style = opts.style ?? normalizeCaptionStyle(p.text_style ?? b.caption_style);
   await q("UPDATE projects SET status = 'assembling', updated_at = now() WHERE id = $1", [p.id]);
   // revision counts owner changes (restyle, retry voiceover); a technical-check reassembly keeps it.
   const prev = await one<{ n: number }>("SELECT COALESCE(MAX(revision), 0)::int AS n FROM final_videos WHERE project_id = $1", [p.id]);
-  const revision = opts.reason ? Number(prev.n) + 1 : Math.max(1, Number(prev.n));
+  // A version made in the advanced editor is an owner change, like a restyle (it never auto-posts).
+  const editorFirst = v.source === "editor" && !(await maybe("SELECT 1 FROM final_videos WHERE storyboard_version_id = $1", [versionId]));
+  const revision = opts.reason || editorFirst ? Number(prev.n) + 1 : Math.max(1, Number(prev.n));
+  const voiceMode = voiceModeFor(p, b);
   const fvId = newId("fv_");
   await q(
-    `INSERT INTO final_videos (id, project_id, storyboard_version_id, planned_duration_s, assembly_attempt, assembly_status, caption, hashtags, text_mode_used, caption_style_used, qa_verdict, qa_detail, revision)
-     VALUES ($1,$2,$3,$4,$5,'running',$6,$7,$8,$9,$10,$11,$12)`,
-    [fvId, p.id, versionId, planned, attempt, v.caption, json(v.hashtags), style.text_mode, json(style), v.qa_verdict ?? "skipped", v.qa_detail, revision],
+    `INSERT INTO final_videos (id, project_id, storyboard_version_id, planned_duration_s, assembly_attempt, assembly_status, caption, hashtags, text_mode_used, caption_style_used, qa_verdict, qa_detail, revision, voice_mode_used)
+     VALUES ($1,$2,$3,$4,$5,'running',$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [fvId, p.id, versionId, planned, attempt, v.caption, json(v.hashtags), style.text_mode, json(style), v.qa_verdict ?? "skipped", v.qa_detail, revision, voiceMode],
   );
-  const { voiced, status: voiceStatus, detail: voiceDetail } = await voiceScenes(scenes, p, b);
+  let voiced: VoicedScene[] = [];
+  let videoVoice: VideoVoice | null = null;
+  let voiceStatus: VoiceStatus;
+  let voiceDetail: string | null;
+  if (voiceMode === "continuous") {
+    videoVoice = await voiceVideo(scenes, p, b, planned);
+    voiceStatus = videoVoice.status;
+    voiceDetail = videoVoice.error;
+  } else {
+    ({ voiced, status: voiceStatus, detail: voiceDetail } = await voiceScenes(scenes, p, b));
+  }
   await q("UPDATE final_videos SET voice_status = $2, voice_detail = $3 WHERE id = $1", [fvId, voiceStatus, voiceDetail]);
   const brand = b.brand_colors[0] ?? null;
-  const texts = planTexts(scenes.map((s) => ({ ...s, duration_s: Number(s.duration_s) })), style, brand, await detailSourcesFor(p, b));
+  const ordered = [...scenes].sort((a, c) => a.scene_order - c.scene_order);
+  const windows = videoVoice?.localFile && videoVoice.durationMs ? speechWindows(ordered.map((s) => s.voiceover), videoVoice.durationMs, videoVoice.words) : null;
+  const overlays = planOverlays(scenes.map((s) => ({ ...s, duration_s: Number(s.duration_s) })), style, brand, await detailSourcesFor(p, b), { voiceMode, windows });
   const aScenes: AssemblyScene[] = await Promise.all(
     scenes.map(async (s) => {
       const asset = await one<{ crop_path: string }>("SELECT crop_path FROM assets WHERE id = $1", [s.background_asset_id]);
@@ -198,7 +227,6 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
         treatment: s.treatment,
         clipFile: s.clip_path ? await localPath(s.clip_path) : null,
         photoFile: await localPath(asset.crop_path),
-        texts: texts.get(s.scene_order) ?? [],
         onScreenText: s.on_screen_text,
         voiceover: s.voiceover,
         voiceoverFile: voiced.find((x) => x.scene.id === s.id)?.file ?? null,
@@ -206,7 +234,9 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
     }),
   );
   const logo = b.logo_path ? await localPath(b.logo_path).catch(() => null) : null;
-  const voiceCheck = { scenesWithText: scenes.filter((s) => s.voiceover.trim()).length, scenesWithAudio: aScenes.filter((s) => s.voiceover.trim() && s.voiceoverFile).length };
+  const scenesWithText = scenes.filter((s) => s.voiceover.trim()).length;
+  const voiceCheck = { scenesWithText, scenesWithAudio: videoVoice ? (videoVoice.localFile ? scenesWithText : 0) : aScenes.filter((s) => s.voiceover.trim() && s.voiceoverFile).length };
+  const voiceTrack = videoVoice?.localFile ? { file: videoVoice.localFile, startS: VOICE_LEAD_S } : null;
 
   if (process.env.SHOTSTACK_API_KEY) {
     try {
@@ -227,6 +257,8 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
         scenes: withUrls,
         logoUrl: b.logo_path ? (await createPublicLink(b.logo_path, 6 * 3600)).url : null,
         musicUrl: (process.env.MUSIC_URL ?? process.env.MUSIC_TRACKS ?? "").split(",")[0]?.trim() || null,
+        overlays,
+        voiceTrackUrl: videoVoice?.storagePath ? { url: (await createPublicLink(videoVoice.storagePath, 6 * 3600)).url, startS: VOICE_LEAD_S } : null,
       });
       await q("UPDATE final_videos SET assembly_id = $2, technical_check_detail = $3 WHERE id = $1", [fvId, renderId, json({ voice: voiceCheck })]);
       return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
@@ -239,7 +271,7 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
   let check: { passed: boolean; failures: string[] };
   try {
     const out = path.join(dir, "final.mp4");
-    await assembleWithFfmpeg({ scenes: aScenes, logoFile: logo, musicMood: v.music_mood, outFile: out });
+    await assembleWithFfmpeg({ scenes: aScenes, logoFile: logo, musicMood: v.music_mood, outFile: out, overlays, voiceTrack });
     check = await storeAndProbe(fvId, out, dir, p, planned, voiceCheck);
   } catch (e) {
     const failure = `assembly error: ${String(e).slice(0, 300)}`;
@@ -343,7 +375,7 @@ export async function deliver(fvId: string, now = new Date()): Promise<FinalVide
     await notify(p.business_id, "video_ready", `Your video "${p.title}" is ready. Check it and rate it.`, `/projects/${p.id}`);
     if (fv.voice_status === "failed") await notify(p.business_id, "voice_failed", `The voiceover for "${p.title}" could not be generated. Open the video to retry the voiceover.`, `/projects/${p.id}`);
     await audit("assembly", "video.delivered", "final_video", fvId, { origin: p.origin });
-    if (p.origin !== "auto" && p.autopilot) await autopilotPost(fv, p);
+    if (p.origin !== "auto" && p.autopilot && fv.revision <= 1) await autopilotPost(fv, p);
     return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
   }
   const { approveForPosting, holdBecauseOff, holdForOwner } = await import("./publish");
@@ -428,6 +460,7 @@ export async function restyleVideo(projectId: string, businessId: string, actor:
   const b = await getBusiness(businessId);
   const base = fv.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : normalizeCaptionStyle(b.caption_style);
   const style = normalizeCaptionStyle({ ...base, ...change });
+  await q("UPDATE projects SET text_style = $2 WHERE id = $1", [projectId, json(style)]);
   await audit(actor, "video.restyled", "project", projectId, { style });
   return assembleVersion(fv.storyboard_version_id, 1, { style, reason: "restyle" });
 }

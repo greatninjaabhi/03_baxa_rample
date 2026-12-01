@@ -128,7 +128,13 @@ describe("Create & post automatically", () => {
     expect(second.id).not.toBe(saved.id);
     // The hook may last at most 3 s; a long voiceover does not fit a 1 s shot.
     await expect(sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 1, duration_s: 5 }])).rejects.toThrow(/The hook lasts 5s/);
-    await expect(sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 2, duration_s: 1, voiceover: "one two three four five six seven eight nine ten" }])).rejects.toThrow(/voiceover has 10 words/);
+    // A separate line per scene must fit its scene; a continuous voiceover only has to fit the video.
+    await db.q("UPDATE projects SET voice_mode = 'per_scene' WHERE id = $1", [p.id]);
+    await expect(sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 2, duration_s: 1, voiceover: "one two three four five six seven eight nine ten" }])).rejects.toThrow(/Scene 2 voiceover has 10 words/);
+    await db.q("UPDATE projects SET voice_mode = 'continuous' WHERE id = $1", [p.id]);
+    await expect(sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 2, voiceover: Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ") }])).rejects.toThrow(/The voiceover has \d+ words/);
     expect((await sb.getProject(p.id)).current_version).toBe(v2.version); // nothing half-saved
+    const v3 = await sb.reviseInline(p.id, businessId, owner.id, [{ scene_order: 2, duration_s: 1, voiceover: "one two three four five six seven eight nine ten" }]);
+    expect(v3.version).toBe(v2.version + 1);
   });
 });

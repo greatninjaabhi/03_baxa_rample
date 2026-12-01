@@ -400,3 +400,16 @@ button[data-loading]::before { content: ""; display: inline-block; width: 14px; 
 
 /* Multi-line flash messages (e.g. every reason a shot edit was not saved). */
 .alert { white-space: pre-line; }
+
+/* ---------- advanced editor ---------- */
+.editor-note { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 16px; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.radio-row { display: flex; flex-direction: column; gap: 8px; }
+.radio-row label { display: flex; gap: 8px; align-items: baseline; font-weight: 500; }
+.plan-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.scene-edit { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 14px; padding: 14px 0; border-top: 1px solid var(--border); }
+.scene-edit:first-of-type { border-top: 0; }
+.scene-edit video, .scene-thumb { width: 120px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; background: var(--surface-2); }
+.editor-player { position: sticky; top: 84px; }
+.editor-player video { width: 100%; max-width: 360px; aspect-ratio: 9 / 16; display: block; margin: 0 auto; border-radius: 12px; background: #000; }
+@media (max-width: 560px) { .scene-edit { grid-template-columns: 1fr; } .scene-edit video, .scene-thumb { width: 160px; } }

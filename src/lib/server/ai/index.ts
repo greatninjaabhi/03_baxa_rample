@@ -24,10 +24,12 @@ import {
   type RouterOutput,
   type SceneDraft,
   type StoryboardDraft,
+  EditPlanSchema,
+  type EditPlan,
 } from "../../core/schemas";
 import { registryAsText, type RegistryModel } from "../../core/router-rules";
 import { config } from "../config";
-import { BRIEF_SYSTEM, CAPTION_SYSTEM, CONCEPT_SYSTEM, ownerData, QA_SYSTEM, REVISE_SYSTEM, ROUTER_SYSTEM, STORYBOARD_SYSTEM, TAGGER_SYSTEM, TIEBREAK_SYSTEM } from "./prompts";
+import { BRIEF_SYSTEM, CAPTION_SYSTEM, CONCEPT_SYSTEM, EDIT_SYSTEM, ownerData, QA_SYSTEM, REVISE_SYSTEM, ROUTER_SYSTEM, STORYBOARD_SYSTEM, TAGGER_SYSTEM, TIEBREAK_SYSTEM } from "./prompts";
 import type { CaptionPrefs } from "../../core/caption-prefs";
 import { mockAi } from "./mock";
 import { recordClaudeUsage } from "../usage";
@@ -101,6 +103,15 @@ export interface HistoryForConcepts {
   created_at: string;
 }
 
+/** What the advanced editor shows Claude about a finished video. */
+export interface EditableVideo {
+  voice_mode: "continuous" | "per_scene";
+  caption: string;
+  hashtags: string[];
+  text_style: Record<string, unknown>;
+  scenes: { scene_order: number; role: string; duration_s: number; voiceover: string; on_screen_text: string; description: string; background_asset_id: string }[];
+}
+
 export interface Ai {
   tagPhoto(input: { imageBase64: string; mediaType: "image/jpeg" | "image/png"; filename: string; business: BusinessContext }): Promise<PhotoTags>;
   improveBrief(input: { prompt: string; business: BusinessContext; assets: AssetSummary[]; clarifyingAnswer?: string | null }): Promise<BriefResult>;
@@ -125,6 +136,8 @@ export interface Ai {
   caption(input: { brief: Brief; business: BusinessContext; scenes: Pick<SceneDraft, "voiceover" | "on_screen_text">[]; feedback?: string[]; prefs: CaptionPrefs; instruction?: string | null; context?: IdeaContext | null }): Promise<Caption>;
   /** AM4-8: one vision call per video. */
   visualQa(input: { scenes: QaSceneInput[] }): Promise<VisualQa>;
+  /** Advanced editor "Ask Rample": the owner's request as the smallest set of changes. */
+  planEdit(input: { business: BusinessContext; assets: AssetSummary[]; video: EditableVideo; instruction: string }): Promise<EditPlan>;
   /** AM4-17: a low-effort call that sees only the top two candidates and the brand tone. */
   tieBreak(input: { a: { goal: string; hook: string; rationale: string }; b: { goal: string; hook: string; rationale: string }; tone: string }): Promise<TieBreak>;
 }
@@ -196,6 +209,12 @@ const liveAi: Ai = {
       REVISE_SYSTEM,
       `${ownerData("business_profile", business)}\n${ownerData("brief", brief)}\n${ideaContext(context)}Eligible photos:\n${JSON.stringify(assets, null, 1)}\nCurrent storyboard:\n${JSON.stringify(current, null, 1)}\n${ownerData("requested_change", instruction)}\nReturn the full revised storyboard.${feedbackBlock(feedback)}`,
       "high",
+    );
+  },
+  async planEdit({ business, assets, video, instruction }) {
+    return structured("edit", EditPlanSchema, EDIT_SYSTEM,
+      `${ownerData("business_profile", business)}\nEligible photos:\n${JSON.stringify(assets, null, 1)}\nThe current video:\n${JSON.stringify(video, null, 1)}\n${ownerData("requested_change", instruction)}\nReturn the smallest set of changes.`,
+      "medium",
     );
   },
   async route({ brief, scenes, models, feedback }) {

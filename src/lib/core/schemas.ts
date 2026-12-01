@@ -135,3 +135,40 @@ export type VisualQa = z.infer<typeof VisualQaSchema>;
 /** AM4-17: the low-effort tie-break between the top two candidates. */
 export const TieBreakSchema = z.object({ pick: z.enum(["a", "b"]), reason: z.string() });
 export type TieBreak = z.infer<typeof TieBreakSchema>;
+
+/**
+ * "Ask Rample" in the advanced editor: a plain-language request turned into the
+ * smallest set of changes. Only what changes is redone: text, style and voice
+ * changes reuse every animated scene; a scene is re-animated only when the owner
+ * asks for that scene to look or move differently.
+ */
+export const EditPlanSceneSchema = z.object({
+  scene_order: z.number().int(),
+  voiceover: z.string().nullable(),
+  on_screen_text: z.string().nullable(),
+  duration_s: z.number().nullable(),
+  /** New description of what the scene shows and how it moves (re-animates the scene). */
+  new_description: z.string().nullable(),
+  /** A different photo for the scene, by id (re-animates the scene). */
+  background_asset_id: z.string().nullable(),
+  /** Re-animate the scene as it is, for a fresh take. */
+  redo: z.boolean(),
+});
+export const EditPlanSchema = z.object({
+  summary: z.string(),
+  cannot_do: z.string().nullable(),
+  voice_mode: z.enum(["continuous", "per_scene"]).nullable(),
+  caption: z.string().nullable(),
+  hashtags: z.array(z.string()).nullable(),
+  text_style: z
+    .object({
+      text_mode: z.enum(["details_only", "captions"]).nullable(),
+      preset: z.enum(["classic", "reels_safe", "bold", "minimal", "brand"]).nullable(),
+      position: z.enum(["lower", "middle", "upper"]).nullable(),
+      size: z.enum(["small", "medium", "large"]).nullable(),
+      color: z.enum(["light_on_dark", "dark_on_light", "brand"]).nullable(),
+    })
+    .nullable(),
+  scenes: z.array(EditPlanSceneSchema),
+});
+export type EditPlan = z.infer<typeof EditPlanSchema>;

@@ -46,3 +46,92 @@ export function planTexts(scenes: PlanScene[], style: CaptionStyle, brandColor: 
   }
   return out;
 }
+
+export type VoiceMode = "continuous" | "per_scene";
+export const VOICE_MODES: VoiceMode[] = ["continuous", "per_scene"];
+/** A continuous voiceover starts this long after the video does, and ends this long before. */
+export const VOICE_LEAD_S = 0.25;
+export const VOICE_TAIL_S = 0.25;
+
+export interface SpokenWord {
+  startMs: number;
+  endMs: number;
+}
+
+/**
+ * When each scene's words are spoken in a continuous voiceover, on video time.
+ * Uses the voice provider's word timings when they line up with the script;
+ * otherwise spreads the audio over the scenes by length of text.
+ */
+export function speechWindows(lines: string[], audioMs: number, words: SpokenWord[] | null, leadS = VOICE_LEAD_S): ({ startS: number; endS: number } | null)[] {
+  const counts = lines.map((l) => (l.trim() ? l.trim().split(/\s+/).length : 0));
+  const total = counts.reduce((a, b) => a + b, 0);
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  if (words && words.length === total && total > 0) {
+    let k = 0;
+    return counts.map((n) => {
+      if (!n) return null;
+      const w = { startS: r2(leadS + words[k].startMs / 1000), endS: r2(leadS + words[k + n - 1].endMs / 1000) };
+      k += n;
+      return w;
+    });
+  }
+  const chars = lines.map((l) => (l.trim() ? l.trim().length + 1 : 0));
+  const sum = chars.reduce((a, b) => a + b, 0) || 1;
+  let t = leadS;
+  return chars.map((c) => {
+    if (!c) return null;
+    const len = (c / sum) * (audioMs / 1000);
+    const w = { startS: r2(t), endS: r2(t + len) };
+    t += len;
+    return w;
+  });
+}
+
+/**
+ * The text layer drawn over the finished video (on video time). Text is never
+ * part of the animated clips: changing it, or the voiceover, only re-assembles.
+ * With a continuous voiceover, subtitles follow when each line is actually spoken
+ * (they may run across a cut); otherwise they sit inside their scene.
+ */
+export function planOverlays(
+  scenes: PlanScene[],
+  style: CaptionStyle,
+  brandColor: string | null,
+  details: DetailSources,
+  opts: { voiceMode: VoiceMode; windows?: ({ startS: number; endS: number } | null)[] | null } = { voiceMode: "per_scene" },
+): (PlannedText & { scene_order: number })[] {
+  const ordered = [...scenes].sort((a, b) => a.scene_order - b.scene_order);
+  const starts: number[] = [];
+  let t = 0;
+  for (const s of ordered) {
+    starts.push(t);
+    t += Number(s.duration_s);
+  }
+  const total = t;
+  const perScene = planTexts(ordered, style, brandColor, details);
+  const out: (PlannedText & { scene_order: number })[] = [];
+  const windows = opts.voiceMode === "continuous" ? opts.windows ?? null : null;
+  ordered.forEach((s, i) => {
+    for (const b of perScene.get(s.scene_order) ?? []) {
+      if (b.kind === "subtitle" && windows) continue; // placed below from the spoken timing
+      out.push({ ...b, startS: round2(starts[i] + b.startS), endS: round2(Math.min(total, starts[i] + b.endS)), scene_order: s.scene_order });
+    }
+  });
+  if (windows && style.text_mode === "captions") {
+    ordered.forEach((s, i) => {
+      const w = windows[i];
+      if (!w || !s.voiceover.trim()) return;
+      // Hold the subtitle until the next line starts, so it does not blink off in a short pause.
+      const next = windows.slice(i + 1).find((x) => x);
+      const end = Math.min(total, Math.max(w.endS, next ? next.startS : w.endS + 0.6));
+      const start = Math.min(w.startS, end - 0.1);
+      for (const p of subtitlePages(s.voiceover, Math.max(0.2, end - start), style, brandColor)) {
+        out.push({ lines: p.lines, box: p.box, startS: round2(start + p.startS), endS: round2(Math.min(total, start + p.endS)), kind: "subtitle", scene_order: s.scene_order });
+      }
+    });
+  }
+  return out;
+}
+
+const round2 = (x: number) => Math.round(x * 100) / 100;

@@ -32,9 +32,9 @@ describe("audio bed", () => {
     delete process.env.MUSIC_URL;
     try {
       const out = path.join(tmp, "silent.mp4");
-      const scene = (order: number, file: string) => ({ order, durationS: 2, treatment: "animate" as const, clipFile: file, photoFile: file, texts: [], onScreenText: "", voiceover: "", voiceoverFile: null });
+      const scene = (order: number, file: string) => ({ order, durationS: 2, treatment: "animate" as const, clipFile: file, photoFile: file, onScreenText: "", voiceover: "", voiceoverFile: null });
       // Even a clip that came back from the model with sound is not heard: only voiceover and music are mixed.
-      await assembleWithFfmpeg({ scenes: [scene(1, clip("a.mp4")), scene(2, clip("b.mp4", true))], logoFile: null, musicMood: "upbeat", outFile: out });
+      await assembleWithFfmpeg({ scenes: [scene(1, clip("a.mp4")), scene(2, clip("b.mp4", true))], logoFile: null, musicMood: "upbeat", outFile: out, overlays: [] });
       const pr = await probe(out);
       expect(pr.hasAudio).toBe(true);
       expect(Math.abs(pr.durationS! - 4)).toBeLessThanOrEqual(0.2);

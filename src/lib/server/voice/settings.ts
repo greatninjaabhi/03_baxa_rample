@@ -1,6 +1,9 @@
 // Per-business voice settings (PRD v4 AM4-13). Env values are the defaults.
+import { VOICE_MODES, type VoiceMode } from "../../core/text-plan";
 
 export interface VoiceSettings {
+  /** One continuous voiceover across the whole video (default), or a separate line per scene. */
+  mode: VoiceMode;
   voice_id: string;
   model_id: string;
   speed: number;
@@ -41,6 +44,11 @@ const clamp = (v: unknown, lo: number, hi: number, d: number) => {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
 };
 
+/** The voiceover mode for one video: its own choice, else the business default (continuous). */
+export function effectiveVoiceMode(projectMode: VoiceMode | null | undefined, businessVoice: unknown): VoiceMode {
+  return projectMode ?? normalizeVoice(businessVoice).mode;
+}
+
 export function defaultVoiceId(): string {
   return currentVoiceId(process.env.ELEVENLABS_VOICE_ID || VETTED_VOICES[0].id);
 }
@@ -49,6 +57,7 @@ export function normalizeVoice(raw: unknown): VoiceSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const style = (Object.keys(VOICE_STYLES) as VoiceStyle[]).includes(r.style as VoiceStyle) ? (r.style as VoiceStyle) : "natural";
   return {
+    mode: VOICE_MODES.includes(r.mode as VoiceMode) ? (r.mode as VoiceMode) : "continuous",
     voice_id: typeof r.voice_id === "string" && /^[A-Za-z0-9]{8,40}$/.test(r.voice_id) ? currentVoiceId(r.voice_id) : defaultVoiceId(),
     model_id: process.env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2",
     speed: clamp(r.speed, 0.85, 1.15, 1),

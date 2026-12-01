@@ -6,7 +6,7 @@ import { extractFacts } from "../../core/facts";
 import { rankModels, ruleConfidence } from "../../core/router-rules";
 import type { ConceptDraft, PhotoTags, SceneDraft, StoryboardDraft } from "../../core/schemas";
 import { AREAS, CONCEPT_TYPES, maxWordsFor, type Area } from "./mock-helpers";
-import type { TieBreak, VisualQa } from "../../core/schemas";
+import type { EditPlan, TieBreak, VisualQa } from "../../core/schemas";
 import type { Ai, AssetSummary, QaSceneInput } from "./index";
 
 const KEYWORDS: [RegExp, Area][] = [
@@ -283,6 +283,30 @@ export const mockAi: Ai = {
   async visualQa({ scenes }) {
     if (mockHooks.visualQa) return mockHooks.visualQa(scenes);
     return { scenes: scenes.map((s) => ({ scene_order: s.scene_order, fidelity: 5, issues: [], notes: "looks like the source photo" })) };
+  },
+  async planEdit({ video, instruction }): Promise<EditPlan> {
+    // A few plain patterns, enough to exercise every kind of change without Claude.
+    const t = instruction.toLowerCase();
+    const plan: EditPlan = { summary: "", cannot_do: null, voice_mode: null, caption: null, hashtags: null, text_style: null, scenes: [] };
+    const done: string[] = [];
+    const sceneNo = /scene (\d+)/.exec(t);
+    const n = sceneNo ? Number(sceneNo[1]) : null;
+    if (/(bigger|larger) text|text (bigger|larger)/.test(t)) (plan.text_style = { text_mode: null, preset: null, position: null, color: null, size: "large" }), done.push("The text will be larger.");
+    if (/subtitles|captions on/.test(t)) (plan.text_style = { ...(plan.text_style ?? { preset: null, position: null, color: null, size: null }), text_mode: "captions" }), done.push("Subtitles will show the voiceover.");
+    if (/one voiceover|continuous|no gaps/.test(t)) (plan.voice_mode = "continuous"), done.push("One voiceover will run across the whole video.");
+    if (/separate line|per scene/.test(t)) (plan.voice_mode = "per_scene"), done.push("Each scene will have its own line.");
+    const say = /say "([^"]+)"/.exec(instruction);
+    if (say && n && video.scenes.some((s) => s.scene_order === n)) {
+      plan.scenes.push({ scene_order: n, voiceover: say[1], on_screen_text: null, duration_s: null, new_description: null, background_asset_id: null, redo: false });
+      done.push(`Scene ${n} will say "${say[1]}".`);
+    }
+    if (/(redo|re-do|new take)/.test(t) && n && video.scenes.some((s) => s.scene_order === n)) {
+      plan.scenes.push({ scene_order: n, voiceover: null, on_screen_text: null, duration_s: null, new_description: null, background_asset_id: null, redo: true });
+      done.push(`Scene ${n} will be animated again.`);
+    }
+    if (/voice/.test(t) && /(male|female|different voice|another voice)/.test(t)) plan.cannot_do = "The voice itself is chosen in your business profile.";
+    plan.summary = done.join(" ") || "Nothing to change.";
+    return plan;
   },
   async tieBreak(input) {
     if (mockHooks.tieBreak) return mockHooks.tieBreak(input);
