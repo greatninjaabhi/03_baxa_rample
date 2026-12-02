@@ -12,9 +12,58 @@ export interface VoiceSettings {
   style: VoiceStyle;
 }
 
-/** A short curated list of styles the team approves, mapped to ElevenLabs' style setting. */
-export const VOICE_STYLES = { natural: 0, calm: 0.1, warm: 0.2, energetic: 0.45 } as const;
+/**
+ * The mood of the voice: a curated list mapped to ElevenLabs' style setting (how
+ * much expression) and stability (lower = more lively, higher = steadier).
+ */
+export const VOICE_STYLES = { natural: 0, calm: 0.1, warm: 0.2, friendly: 0.3, energetic: 0.45, excited: 0.65, professional: 0.05, soothing: 0.15 } as const;
 export type VoiceStyle = keyof typeof VOICE_STYLES;
+export const VOICE_STYLE_STABILITY: Record<VoiceStyle, number> = { natural: 0.5, calm: 0.7, warm: 0.55, friendly: 0.45, energetic: 0.35, excited: 0.25, professional: 0.8, soothing: 0.85 };
+export const VOICE_STYLE_LABEL: Record<VoiceStyle, { label: string; hint: string }> = {
+  natural: { label: "Natural", hint: "Plain and clear" },
+  friendly: { label: "Friendly", hint: "Smiling and easy" },
+  warm: { label: "Warm", hint: "Kind and welcoming" },
+  calm: { label: "Calm", hint: "Relaxed and steady" },
+  soothing: { label: "Soothing", hint: "Soft and gentle" },
+  professional: { label: "Professional", hint: "Polished and sure" },
+  energetic: { label: "Energetic", hint: "Upbeat and lively" },
+  excited: { label: "Excited", hint: "Big energy, hype" },
+};
+export const VOICE_STYLE_ORDER: VoiceStyle[] = ["natural", "friendly", "warm", "calm", "soothing", "professional", "energetic", "excited"];
+export const VOICE_SPEEDS = [
+  { value: 0.9, label: "Slower" },
+  { value: 1, label: "Normal" },
+  { value: 1.1, label: "Faster" },
+] as const;
+
+/** One video's voice: any field left null follows the business voice. */
+export interface VideoVoiceChoice {
+  voice_id: string | null;
+  style: VoiceStyle | null;
+  speed: number | null;
+}
+
+export function normalizeVideoVoice(raw: unknown): VideoVoiceChoice | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const voice_id = typeof r.voice_id === "string" && VETTED_VOICES.some((v) => v.id === currentVoiceId(r.voice_id as string)) ? currentVoiceId(r.voice_id as string) : null;
+  const style = (Object.keys(VOICE_STYLES) as VoiceStyle[]).includes(r.style as VoiceStyle) ? (r.style as VoiceStyle) : null;
+  const n = Number(r.speed);
+  const speed = r.speed !== null && r.speed !== undefined && r.speed !== "" && Number.isFinite(n) ? Math.min(1.15, Math.max(0.85, n)) : null;
+  if (!voice_id && !style && speed === null) return null;
+  return { voice_id, style, speed };
+}
+
+/** The voice one video uses: its own choice over the business voice. */
+export function voiceFor(projectVoice: unknown, businessVoice: unknown): VoiceSettings {
+  const base = normalizeVoice(businessVoice);
+  const v = normalizeVideoVoice(projectVoice);
+  if (!v) return base;
+  const style = v.style ?? base.style;
+  return { ...base, voice_id: v.voice_id ?? base.voice_id, style, speed: v.speed ?? base.speed, stability: v.style ? VOICE_STYLE_STABILITY[style] : base.stability };
+}
+
+export const voiceName = (id: string) => VETTED_VOICES.find((v) => v.id === currentVoiceId(id))?.name ?? "Custom voice";
 
 /**
  * Vetted voices offered to owners (Q13). These are ElevenLabs premade voice ids;

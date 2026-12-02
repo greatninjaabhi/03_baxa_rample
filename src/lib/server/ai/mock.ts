@@ -336,7 +336,23 @@ export const mockAi: Ai = {
         done.push(m.mode === "none" ? "The music will be removed." : m.new_track ? "Rample will make a new track for this video." : byName ? `The music will be “${byName.title}”.` : "The music will change the way you asked.");
       }
     }
-    if (/voice/.test(t) && /(male|female|different voice|another voice)/.test(t)) plan.cannot_do = "The voice itself is chosen in your business profile.";
+    // Voice: who reads it, the mood, and the pace.
+    if (/voice|narrat|reads?\b|sound(s)? (more|less)|talk|speak/.test(t)) {
+      const v: NonNullable<EditPlan["voice"]> = { voice_id: null, style: null, speed: null };
+      const voices = video.voice?.voices ?? [];
+      const byName = voices.find((x) => new RegExp(`\\b${x.name.toLowerCase()}\\b`).test(t));
+      const female = /\b(female|woman|women|lady|girl)\b/.test(t);
+      const male = !female && /\b(male|man|men|guy|deeper)\b/.test(t);
+      const pick = byName ?? (female ? voices.find((x) => /female/i.test(x.description) && x.voice_id !== video.voice?.current.voice_id) : male ? voices.find((x) => /\bmale/i.test(x.description) && !/female/i.test(x.description) && x.voice_id !== video.voice?.current.voice_id) : /different voice|another voice|new voice/.test(t) ? voices.find((x) => x.voice_id !== video.voice?.current.voice_id) : undefined);
+      if (pick) v.voice_id = pick.voice_id;
+      for (const [re, st] of [[/excit|hype|pumped/, "excited"], [/energetic|upbeat|lively|more energy/, "energetic"], [/sooth|gentle|soft/, "soothing"], [/calm|relax|chill/, "calm"], [/warm/, "warm"], [/friendl|cheerful|happ/, "friendly"], [/professional|serious|formal/, "professional"], [/natural|normal voice|plain/, "natural"]] as [RegExp, NonNullable<EditPlan["voice"]>["style"]][]) if (re.test(t)) { v.style = st; break; }
+      if (/slower|slow down/.test(t)) v.speed = "slower";
+      else if (/faster|speed up|quicker/.test(t)) v.speed = "faster";
+      if (v.voice_id || v.style || v.speed) {
+        plan.voice = v;
+        done.push([pick && `${pick.name} will read the video`, v.style && `the voice will sound ${v.style}`, v.speed && `it will talk ${v.speed}`].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + ".");
+      }
+    }
     plan.summary = done.join(" ") || "Nothing to change.";
     return plan;
   },

@@ -155,6 +155,48 @@ describe("advanced editor: only what changes is redone", () => {
     expect((await editor.applyEditorChange(projectId, businessId, owner.id, { note: "test", voiceMode: "per_scene" })).kind).toBe("none");
   });
 
+  it("the voice and its mood change for this video only, re-reading the voiceover from the same clips", async () => {
+    const { normalizeVideoVoice, voiceFor, VETTED_VOICES } = await import("@/lib/server/voice/settings");
+    const before = await jobCount();
+    const ctx0 = await editor.editorContext(projectId, businessId);
+    const other = VETTED_VOICES.find((v) => v.id !== ctx0.voice.voice_id)!;
+    const r = await editor.applyEditorChange(projectId, businessId, owner.id, { note: "voice", voice: { voice_id: other.id, style: "excited", speed: 1.1 } });
+    expect(r.kind).toBe("reassemble");
+    await editor.reassembleForEditor(r.reassemble!.versionId, r.reassemble!.style);
+    const fv = (await latestFinalVideo(projectId))!;
+    expect(fv.voice_used).toMatchObject({ voice_id: other.id, name: other.name, style: "excited", speed: 1.1 });
+    expect(fv.voice_status).not.toBe("failed");
+    expect(await jobCount()).toBe(before);
+    // Excited is more lively than the business default: lower stability, more style.
+    const ctx = await editor.editorContext(projectId, businessId);
+    expect(ctx.voice.stability).toBeLessThan(0.5);
+    expect(ctx.videoVoice).toEqual({ voice_id: other.id, style: "excited", speed: 1.1 });
+    // The business voice is unchanged; other videos keep it.
+    const biz = await db.one<{ voice: unknown }>("SELECT voice FROM business_profiles WHERE id = $1", [businessId]);
+    expect(voiceFor(null, biz.voice).voice_id).not.toBe(other.id);
+    // The same choice again changes nothing; going back to the usual voice re-reads it.
+    expect((await editor.applyEditorChange(projectId, businessId, owner.id, { note: "voice", voice: { voice_id: other.id, style: "excited", speed: 1.1 } })).kind).toBe("none");
+    const back = await editor.applyEditorChange(projectId, businessId, owner.id, { note: "voice", voice: null });
+    expect(back.kind).toBe("reassemble");
+    await editor.reassembleForEditor(back.reassemble!.versionId, back.reassemble!.style);
+    expect((await latestFinalVideo(projectId))!.voice_used).toMatchObject({ voice_id: voiceFor(null, biz.voice).voice_id });
+    // Bad values are dropped instead of stored.
+    expect(normalizeVideoVoice({ voice_id: "nope", style: "angry", speed: 9 })).toEqual({ voice_id: null, style: null, speed: 1.15 });
+    expect(normalizeVideoVoice({})).toBeNull();
+  });
+
+  it("Ask Rample understands voice requests", async () => {
+    const { mockAi } = await import("@/lib/server/ai/mock");
+    const { VETTED_VOICES } = await import("@/lib/server/voice/settings");
+    const video = { scenes: [], caption: "", hashtags: [], text_style: {}, voice_mode: "continuous", voice: { current: { voice_id: "pNInz6obpgDQGcFmaJgB", name: "Adam", style: "natural", speed: 1 }, voices: VETTED_VOICES.map((v) => ({ voice_id: v.id, name: v.name, description: v.description })), moods: [] } };
+    const plan = await mockAi.planEdit({ instruction: "Use a woman's voice and make it sound more excited, a bit faster", business: {}, assets: [], video } as never);
+    expect(plan.voice?.style).toBe("excited");
+    expect(plan.voice?.speed).toBe("faster");
+    expect(VETTED_VOICES.find((v) => v.id === plan.voice?.voice_id)?.description).toMatch(/female/i);
+    expect((await mockAi.planEdit({ instruction: "Have Liam read it", business: {}, assets: [], video } as never)).voice?.voice_id).toBe("TX3LPaxmHKxFdv7VOQHJ");
+    expect(editor.voiceFromPlan({ ...plan, voice: { voice_id: null, style: "calm", speed: "slower" } }, { voice: { voice_id: "TX3LPaxmHKxFdv7VOQHJ" } })).toEqual({ voice_id: "TX3LPaxmHKxFdv7VOQHJ", style: "calm", speed: 0.9 });
+  });
+
   it("caption edits are saved without touching the video", async () => {
     const fv = (await latestFinalVideo(projectId))!;
     const r = await editor.applyEditorChange(projectId, businessId, owner.id, { note: "test", caption: { caption: "Fresh cuts all week.", hashtags: "#barber #fresh" } });

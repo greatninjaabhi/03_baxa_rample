@@ -106,7 +106,7 @@ export async function elevenLabsSpeak(text: string, v: VoiceSettings): Promise<E
       body: JSON.stringify({
         text,
         model_id: v.model_id,
-        voice_settings: { stability: v.stability, similarity_boost: v.similarity, style: VOICE_STYLES[v.style], speed: v.speed },
+        voice_settings: { stability: v.stability, similarity_boost: v.similarity, style: VOICE_STYLES[v.style] ?? 0, speed: v.speed },
       }),
     });
     if (!timestamps) return { audio: Buffer.from(await res.arrayBuffer()), words: null };

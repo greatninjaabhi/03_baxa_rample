@@ -8,7 +8,7 @@ import { deriveCta } from "@/lib/core/brief";
 import { daysText, shortAddress } from "@/lib/core/details";
 import { photoEligibility } from "@/lib/core/automation-rules";
 import { getAssets, getLibraryStatus, liveConnection } from "@/lib/server/repo";
-import { normalizeVoice, VETTED_VOICES, VOICE_STYLES } from "@/lib/server/voice/settings";
+import { normalizeVoice, VETTED_VOICES, VOICE_STYLE_LABEL, VOICE_STYLE_ORDER } from "@/lib/server/voice/settings";
 import { elevenLabsConfigured } from "@/lib/server/voice/elevenlabs";
 import { Flash } from "@/components/Flash";
 import { Submit } from "@/components/Submit";
@@ -201,7 +201,7 @@ export default async function MyBusiness({ searchParams }: { searchParams: Promi
         <Form action="saveVoiceAction" className="card stack" id="voice">
           <h3>Voice</h3>
           {!elevenLabsConfigured() && <p className="small alert warn">The natural voices aren’t connected yet (ELEVENLABS_API_KEY), so videos use a basic built-in voice where available. Samples play once they’re connected.</p>}
-          <p className="small muted" style={{ margin: 0 }}>The voice that reads every video. A change applies from the next video.</p>
+          <p className="small muted" style={{ margin: 0 }}>The voice that reads every video. A change applies from the next video. To change the voice of one video, open it and use the Advanced editor.</p>
           <div className="stack">
             {VETTED_VOICES.map((v) => (
               <label key={v.id} className="row" style={{ fontWeight: 400 }}>
@@ -212,9 +212,9 @@ export default async function MyBusiness({ searchParams }: { searchParams: Promi
             ))}
           </div>
           <div className="two">
-            <label>Style
+            <label>Mood of the voice
               <select name="style" defaultValue={voice.style}>
-                {Object.keys(VOICE_STYLES).map((k) => <option key={k} value={k}>{k}</option>)}
+                {VOICE_STYLE_ORDER.map((k) => <option key={k} value={k}>{VOICE_STYLE_LABEL[k].label}: {VOICE_STYLE_LABEL[k].hint.toLowerCase()}</option>)}
               </select>
             </label>
             <label>Speed

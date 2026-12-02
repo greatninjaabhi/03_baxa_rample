@@ -30,7 +30,7 @@ import { normalizeCaptionStyle, PRESETS, type CaptionStyle } from "@/lib/core/ca
 import { normalizeCaptionPrefs } from "@/lib/core/caption-prefs";
 import { ASAP, SLOT_WEEKDAYS, type PostSlot } from "@/lib/core/schedule";
 import { factSourcesFor, getBusiness, liveConnection } from "@/lib/server/repo";
-import { normalizeVoice, VETTED_VOICES } from "@/lib/server/voice/settings";
+import { normalizeVoice, normalizeVideoVoice, VETTED_VOICES, VOICE_STYLE_STABILITY, type VoiceStyle } from "@/lib/server/voice/settings";
 import { isValidEmail } from "@/lib/server/email";
 import { confirmNoVoice, restyleVideo, retryVoiceover } from "@/lib/server/pipeline/assemble";
 import * as cal from "@/lib/server/pipeline/calendar";
@@ -615,7 +615,8 @@ export async function saveVoiceAction(f: FormData) {
     const id = s(f, "voice_id");
     if (!VETTED_VOICES.some((v) => v.id === id)) throw new UserError("Choose one of the listed voices.");
     const before = normalizeVoice((await getBusiness(businessId)).voice);
-    const voice = normalizeVoice({ voice_id: id, style: s(f, "style"), speed: Number(s(f, "speed") || 1), stability: before.stability, similarity: before.similarity, mode: s(f, "mode") || before.mode });
+    const style = s(f, "style") as VoiceStyle;
+    const voice = normalizeVoice({ voice_id: id, style, speed: Number(s(f, "speed") || 1), stability: style in VOICE_STYLE_STABILITY ? VOICE_STYLE_STABILITY[style] : before.stability, similarity: before.similarity, mode: s(f, "mode") || before.mode });
     await q("UPDATE business_profiles SET voice = $2 WHERE id = $1", [businessId, json(voice)]);
     await audit(user.id, "voice.updated", "business", businessId, voice);
     // Q15: a voice change applies from the next run and is announced on the status panel.
@@ -892,6 +893,8 @@ export async function editorSaveAction(f: FormData) {
     const pick = <T extends string>(key: string, allowed: readonly T[]) => (allowed.includes(s(f, key) as T) ? (s(f, key) as T) : undefined);
     const style = f.has("text_mode") || f.has("style_fields") ? styleFromForm(f) : undefined;
     const cleanStyle = style && Object.keys(style).length ? style : undefined;
+    // This video's voice: "default" follows the business voice.
+    const voice = f.has("voice_fields") ? (s(f, "voice_choice") === "custom" ? normalizeVideoVoice({ voice_id: s(f, "voice_id"), style: s(f, "voice_style"), speed: s(f, "voice_speed") }) : null) : undefined;
     try {
       const r = await editor.applyEditorChange(id, businessId, user.id, {
         note: s(f, "note") || "Edited in the advanced editor",
@@ -899,6 +902,7 @@ export async function editorSaveAction(f: FormData) {
         voiceMode: pick("voice_mode", ["continuous", "per_scene"] as const),
         style: cleanStyle as editor.EditorChange["style"],
         caption: f.has("caption") ? { caption: s(f, "caption"), hashtags: s(f, "hashtags") } : undefined,
+        voice,
       });
       return editorOutcome(id, r, started);
     } catch (e) {
@@ -935,7 +939,7 @@ export async function editorAskAction(f: FormData) {
   const page = editorBack(f, id);
   await act(`${page}#ask`, async () => {
     const pending = await editor.planEdit(id, businessId, user.id, s(f, "instruction"));
-    const nothing = !pending.plan.scenes.length && !pending.plan.voice_mode && pending.plan.caption === null && pending.plan.hashtags === null && !pending.plan.text_style && !pending.plan.music;
+    const nothing = !pending.plan.scenes.length && !pending.plan.voice_mode && pending.plan.caption === null && pending.plan.hashtags === null && !pending.plan.text_style && !pending.plan.music && !pending.plan.voice;
     // Nothing to apply: do not leave an empty plan with a "Make this change" button behind.
     if (nothing) await editor.discardPendingEdit(id, businessId);
     return withParam(`${page}#ask`, nothing ? "warn" : "ok", nothing ? pending.plan.cannot_do ?? "Rample did not find anything to change. Try saying it another way." : "Here is the plan. Check it, then apply it.");

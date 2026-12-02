@@ -177,6 +177,16 @@ export const EditPlanSchema = z.object({
       uppercase: z.boolean().nullable().optional(),
     })
     .nullable(),
+  /** Voice changes: which voice reads the video, its mood, and its pace. null leaves it as it is. */
+  voice: z
+    .object({
+      /** One of the voice ids you are given. */
+      voice_id: z.string().nullable(),
+      style: z.enum(["natural", "friendly", "warm", "calm", "soothing", "professional", "energetic", "excited"]).nullable(),
+      speed: z.enum(["slower", "normal", "faster"]).nullable(),
+    })
+    .nullable()
+    .optional(),
   /** Music changes. Only what the owner asked about is set; null leaves it as it is. */
   music: z
     .object({

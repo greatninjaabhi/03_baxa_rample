@@ -110,6 +110,8 @@ export interface EditableVideo {
   hashtags: string[];
   text_style: Record<string, unknown>;
   scenes: { scene_order: number; role: string; duration_s: number; voiceover: string; on_screen_text: string; description: string; background_asset_id: string }[];
+  /** The voice this video is read with, and the voices and moods it can use. */
+  voice?: { current: { voice_id: string; name: string; style: string; speed: number }; voices: { voice_id: string; name: string; description: string }[]; moods: string[] };
   /** The music this video used and the tracks the owner can pick from. */
   music?: { current: Record<string, unknown> | null; tracks: { track_id: string; title: string; mood: string | null; kind: string }[] };
 }

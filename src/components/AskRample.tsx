@@ -41,6 +41,7 @@ export function AskRample({ projectId, pending, off, back, simple, paused }: { p
           {pending.plan.cannot_do && <div className="alert warn small">{pending.plan.cannot_do}</div>}
           <ul className="small plan-list">
             {pending.plan.voice_mode && <li>Voiceover: {pending.plan.voice_mode === "continuous" ? "one voiceover across the whole video" : "a separate line for each scene"}</li>}
+            {pending.plan.voice && <li>Voice: {[pending.plan.voice.voice_id && "a different voice", pending.plan.voice.style && `${pending.plan.voice.style} mood`, pending.plan.voice.speed && `${pending.plan.voice.speed} pace`].filter(Boolean).join(", ")} <span className="muted">(the voiceover is read again; no scene is re-made)</span></li>}
             {pending.plan.music && <li>Music: {describePlanMusic(pending.plan.music)}</li>}
             {pending.plan.text_style && <li>Text style: {Object.entries(pending.plan.text_style).filter(([, v]) => v).map(([k, v]) => `${label(k)} ${label(String(v))}`).join(", ")}</li>}
             {pending.plan.caption !== null && <li>New post caption: “{pending.plan.caption}”</li>}
@@ -86,7 +87,7 @@ export function AskRample({ projectId, pending, off, back, simple, paused }: { p
           </label>
           <fieldset disabled={off} className="stack plain">
             <textarea id={boxId} name="instruction" maxLength={600} required placeholder="What should change?" />
-            {simple && <ChipFill target={boxId} chips={["Bigger words", "Calmer music", "Make a new song", "Show the price", "One voiceover for the whole video", "Redo scene 2"]} />}
+            {simple && <ChipFill target={boxId} chips={["Bigger words", "A woman's voice", "More excited voice", "Calmer music", "Make a new song", "Show the price", "Redo scene 2"]} />}
             <div className="row"><Submit className="primary lg"><Icon name="send" size="sm" /> Show me the change</Submit></div>
           </fieldset>
         </Form>

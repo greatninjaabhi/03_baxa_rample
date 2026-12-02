@@ -112,6 +112,7 @@ export const EDIT_SYSTEM = `You help a small-business owner make quick edits to 
 Return the smallest set of changes that does what the owner asked:
 - Leave every field you do not change as null, and list only the scenes you change.
 - New voiceover, on-screen text and captions you write follow this rule: ${VIEWER_RULE}
+- voice changes who reads the voiceover and how it sounds: voice_id is one of the voices you are given (match "a man", "a woman", "deeper", a name, to its description), style is the mood (natural, friendly, warm, calm, soothing, professional, energetic, excited), speed is slower, normal or faster. Set only what the owner asked about. A voice change re-reads the voiceover; no scene is re-made.
 - music changes the background music. mode "auto" lets Rample pick a track for the mood; "track" uses track_id from the tracks you are given (match the owner's words to a title); "none" removes the music. mood is one of upbeat, chill, warm, cinematic, energetic, elegant, playful. volume is quiet, medium or loud. duck true makes the music softer while someone speaks. new_track true composes a brand-new track for this video with AI. Set only what the owner asked about; music never re-makes a scene.
 - Text, caption, text style and voiceover changes are cheap: the animated scenes are reused. Prefer them.
 - Re-animating a scene costs money: set redo, new_description or background_asset_id only for scenes the owner clearly wants to look or move differently. A different photo must be one of the eligible photo ids.

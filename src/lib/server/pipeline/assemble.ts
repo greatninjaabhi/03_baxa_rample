@@ -18,7 +18,7 @@ import { getBusiness, getPromotions, type Business } from "../repo";
 import { createPublicLink, localPath, putLocalFile } from "../storage";
 import { ensureSceneVoice, ensureVideoVoice, quotaProblem, videoVoiceStatus, type VideoVoice, type VoiceStatus } from "../voice";
 import { elevenLabsConfigured } from "../voice/elevenlabs";
-import { effectiveVoiceMode, normalizeVoice } from "../voice/settings";
+import { effectiveVoiceMode, voiceFor, voiceName } from "../voice/settings";
 import { getScenes, type Project, type SceneRow, type Version } from "./storyboard";
 
 export interface FinalVideo {
@@ -50,6 +50,7 @@ export interface FinalVideo {
   text_mode_used: string | null;
   caption_style_used: CaptionStyle | null;
   music_used: Record<string, unknown> | null;
+  voice_used: Record<string, unknown> | null;
   qa_verdict: "pass" | "borderline" | "fail" | "error" | "skipped" | null;
   qa_detail: string | null;
   revision: number;
@@ -160,7 +161,7 @@ interface VoicedScene {
 
 /** AM4-6, AM4-13: every scene's voiceover through the voice service; failures are recorded, never swallowed. */
 async function voiceScenes(scenes: SceneRow[], p: Project, b: Business): Promise<{ voiced: VoicedScene[]; status: VoiceStatus; detail: string | null }> {
-  const voice = normalizeVoice(b.voice);
+  const voice = voiceFor(p.voice, b.voice);
   const quota = await quotaProblem(scenes.filter((s) => !s.voiceover_hash).map((s) => s.voiceover));
   const voiced = await Promise.all(
     scenes.map(async (s): Promise<VoicedScene> => {
@@ -185,7 +186,7 @@ export function voiceModeFor(p: Pick<Project, "voice_mode">, b: Pick<Business, "
 /** Continuous mode: the scene lines read as one script, in one take, across the whole video. */
 async function voiceVideo(scenes: SceneRow[], p: Project, b: Business, totalS: number): Promise<VideoVoice> {
   const script = [...scenes].sort((a, c) => a.scene_order - c.scene_order).map((s) => s.voiceover.trim()).filter(Boolean).join(" ");
-  return ensureVideoVoice({ script, maxMs: Math.round((totalS - VOICE_LEAD_S - VOICE_TAIL_S) * 1000), businessId: b.id, projectId: p.id, voice: normalizeVoice(b.voice) });
+  return ensureVideoVoice({ script, maxMs: Math.round((totalS - VOICE_LEAD_S - VOICE_TAIL_S) * 1000), businessId: b.id, projectId: p.id, voice: voiceFor(p.voice, b.voice) });
 }
 
 export async function assembleVersion(versionId: string, attempt = 1, opts: { style?: CaptionStyle; now?: Date; reason?: string } = {}): Promise<FinalVideo> {
@@ -223,7 +224,8 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
   } else {
     ({ voiced, status: voiceStatus, detail: voiceDetail } = await voiceScenes(scenes, p, b));
   }
-  await q("UPDATE final_videos SET voice_status = $2, voice_detail = $3 WHERE id = $1", [fvId, voiceStatus, voiceDetail]);
+  const usedVoice = voiceFor(p.voice, b.voice);
+  await q("UPDATE final_videos SET voice_status = $2, voice_detail = $3, voice_used = $4 WHERE id = $1", [fvId, voiceStatus, voiceDetail, json({ voice_id: usedVoice.voice_id, name: voiceName(usedVoice.voice_id), style: usedVoice.style, speed: usedVoice.speed })]);
   const brand = b.brand_colors[0] ?? null;
   const ordered = [...scenes].sort((a, c) => a.scene_order - c.scene_order);
   const windows = videoVoice?.localFile && videoVoice.durationMs ? speechWindows(ordered.map((s) => s.voiceover), videoVoice.durationMs, videoVoice.words) : null;

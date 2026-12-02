@@ -1,3 +1,6 @@
+import { VoicePicker } from "@/components/VoicePicker";
+import { normalizeVoice, VETTED_VOICES, VOICE_STYLE_LABEL, VOICE_STYLE_ORDER } from "@/lib/server/voice/settings";
+import { elevenLabsConfigured } from "@/lib/server/voice/elevenlabs";
 import { MusicPicker } from "@/components/MusicPicker";
 import { businessMusic, composeAvailable, listTracks, videoMusicSummary } from "@/lib/server/music";
 import Link from "next/link";
@@ -48,6 +51,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
   const fits = Math.ceil(Math.max(0, runtime - 0.5) * LIMITS.voiceoverWordsPerSecond);
   const off = Boolean(locked);
   const biz = await getBusiness(businessId);
+  const usualVoice = normalizeVoice(biz.voice);
   const firstPhoto = scenes[0] ? assetMap.get(scenes[0].background_asset_id) : undefined;
   const [musicInfo, musicTracks, musicSettings] = await Promise.all([videoMusicSummary(p, ctx.base?.music_mood), listTracks(businessId, { projectId: id }), businessMusic(businessId)]);
   const used = (fv?.music_used ?? null) as { title?: string | null; kind?: string } | null;
@@ -76,10 +80,19 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
           {/* Voiceover */}
           <Form action="editorSaveAction" className="card stack" id="voiceover">
             <input type="hidden" name="project_id" value={id} />
-            <input type="hidden" name="note" value="Edited the voiceover" />
-            <h3>Voiceover</h3>
+            <input type="hidden" name="note" value="Edited the voice and voiceover" />
+            <h3>Voice and voiceover</h3>
+            <p className="small muted" style={{ margin: 0 }}>Choose who reads this video and how it sounds, and edit what it says. The voiceover is read again; every animated scene is reused.</p>
             {busy && <PausedNote />}
             <fieldset disabled={off} className="stack plain">
+              <VoicePicker
+                voices={VETTED_VOICES.map((v) => ({ id: v.id, name: v.name, description: v.description }))}
+                moods={VOICE_STYLE_ORDER.map((k) => ({ id: k, label: VOICE_STYLE_LABEL[k].label, hint: VOICE_STYLE_LABEL[k].hint }))}
+                usual={{ voice_id: usualVoice.voice_id, style: usualVoice.style, speed: usualVoice.speed }}
+                initial={ctx.videoVoice}
+                samples={elevenLabsConfigured()}
+              />
+              <h4 style={{ margin: "8px 0 0" }}>What it says</h4>
               <div className="radio-row">
                 <label><input type="radio" name="voice_mode" value="continuous" defaultChecked={voiceMode === "continuous"} /> One voiceover across the whole video <span className="muted small">(smooth, no pauses between scenes)</span></label>
                 <label><input type="radio" name="voice_mode" value="per_scene" defaultChecked={voiceMode === "per_scene"} /> A separate line for each scene</label>
@@ -96,7 +109,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
                   : `Each line must fit its scene (about ${LIMITS.voiceoverWordsPerSecond} words per second).`}{" "}
                 Changing the words or the mode re-reads the voiceover; the animated scenes are reused.
               </div>
-              <div className="row"><Submit className="primary">Save voiceover</Submit></div>
+              <div className="row"><Submit className="primary lg">Save voice and voiceover</Submit></div>
             </fieldset>
           </Form>
 

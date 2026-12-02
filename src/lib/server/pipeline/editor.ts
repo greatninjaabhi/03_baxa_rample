@@ -22,6 +22,7 @@ import { changesPicture, editRenderedVersion, getProject, getScenes, latestVersi
 import { editCaption } from "./feedback";
 import { normalizeVideoMusic, type Mood, type VideoMusic } from "../../core/music";
 import { listTracks, startComposition } from "../music";
+import { normalizeVideoVoice, voiceFor, voiceName, VETTED_VOICES, VOICE_STYLE_LABEL, type VideoVoiceChoice, type VoiceSettings } from "../voice/settings";
 
 export interface EditorContext {
   p: Project;
@@ -32,6 +33,9 @@ export interface EditorContext {
   style: CaptionStyle;
   /** Why the video cannot be edited right now (null when it can). */
   locked: string | null;
+  /** The voice this video is read with, and its own choice (null follows the business voice). */
+  voice: VoiceSettings;
+  videoVoice: VideoVoiceChoice | null;
 }
 
 export async function editorContext(projectId: string, businessId: string): Promise<EditorContext> {
@@ -55,7 +59,7 @@ export async function editorContext(projectId: string, businessId: string): Prom
   else if (latest?.state === "in_review" || p.status === "needs_review") locked = "This video is waiting in the Review tab. Fix it there first.";
   else if (scenes.some((s) => !s.clip_path)) locked = "Some scenes of this video have no clip yet.";
   const style = normalizeCaptionStyle(fv?.caption_style_used ?? p.text_style ?? b.caption_style);
-  return { p, fv, base, scenes, voiceMode: voiceModeFor(p, b), style, locked };
+  return { p, fv, base, scenes, voiceMode: voiceModeFor(p, b), style, locked, voice: voiceFor(p.voice, b.voice), videoVoice: normalizeVideoVoice(p.voice) };
 }
 
 export interface EditorChange {
@@ -63,6 +67,8 @@ export interface EditorChange {
   voiceMode?: VoiceMode;
   style?: Partial<CaptionStyle>;
   caption?: { caption: string; hashtags: string };
+  /** This video's voice and mood (null: follow the business voice). */
+  voice?: VideoVoiceChoice | null;
   /** This video's music choice (null: follow the business settings), and/or a new AI track to compose. */
   music?: { set?: VideoMusic | null; compose?: Mood | null };
   note: string;
@@ -127,6 +133,11 @@ export async function applyEditorChange(projectId: string, businessId: string, a
     composing = true;
   }
   if (modeChanged) await q("UPDATE projects SET voice_mode = $2, updated_at = now() WHERE id = $1", [projectId, change.voiceMode]);
+  // Voice and mood: the voiceover is read again; every animated scene is reused.
+  const nextVoice = change.voice !== undefined ? normalizeVideoVoice(change.voice) : ctx.videoVoice;
+  if (JSON.stringify(nextVoice) !== JSON.stringify(ctx.videoVoice)) await q("UPDATE projects SET voice = $2, updated_at = now() WHERE id = $1", [projectId, nextVoice ? json(nextVoice) : null]);
+  // Only a change in how it actually sounds re-reads the voiceover.
+  const voiceChanged = JSON.stringify(voiceFor(nextVoice, (await getBusiness(businessId)).voice)) !== JSON.stringify(ctx.voice);
   if (styleChanged) await q("UPDATE projects SET text_style = $2, updated_at = now() WHERE id = $1", [projectId, json(style)]);
   if (scenes.length) {
     const fresh = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [base.id]);
@@ -134,9 +145,9 @@ export async function applyEditorChange(projectId: string, businessId: string, a
     await startRender(version.id, actor);
     return { kind: "render", rerender };
   }
-  if (styleChanged || modeChanged || (musicChanged && !composing)) {
+  if (styleChanged || modeChanged || voiceChanged || (musicChanged && !composing)) {
     await q("UPDATE projects SET status = 'assembling', updated_at = now() WHERE id = $1", [projectId]);
-    await audit(actor, "editor.reassemble", "project", projectId, { style: styleChanged ? style : undefined, voiceMode: modeChanged ? change.voiceMode : undefined });
+    await audit(actor, "editor.reassemble", "project", projectId, { style: styleChanged ? style : undefined, voiceMode: modeChanged ? change.voiceMode : undefined, voice: voiceChanged ? nextVoice : undefined });
     return { kind: "reassemble", rerender: [], reassemble: { versionId: base.id, style: style ?? ctx.style } };
   }
   if (composing) return { kind: "composing", rerender: [] };
@@ -181,6 +192,11 @@ export async function planEdit(projectId: string, businessId: string, actor: str
       caption: fv.caption,
       hashtags: fv.hashtags,
       text_style: ctx.style as unknown as Record<string, unknown>,
+      voice: {
+        current: { voice_id: ctx.voice.voice_id, name: voiceName(ctx.voice.voice_id), style: ctx.voice.style, speed: ctx.voice.speed },
+        voices: VETTED_VOICES.map((v) => ({ voice_id: v.id, name: v.name, description: v.description })),
+        moods: Object.keys(VOICE_STYLE_LABEL),
+      },
       music: {
         current: (fv.music_used as Record<string, unknown> | null) ?? null,
         tracks: (await listTracks(businessId, { projectId })).filter((t) => t.status === "ready").map((t) => ({ track_id: t.id, title: t.title, mood: t.mood, kind: t.group })),
@@ -223,6 +239,7 @@ export async function applyPendingEdit(projectId: string, businessId: string, ac
     style: style && Object.keys(style).length ? (style as EditorChange["style"]) : undefined,
     caption: plan.caption !== null || plan.hashtags !== null ? { caption: plan.caption ?? fv?.caption ?? "", hashtags: (plan.hashtags ?? fv?.hashtags ?? []).join(" ") } : undefined,
     music: musicFromPlan(plan, p),
+    voice: voiceFromPlan(plan, p),
     scenes: plan.scenes.map((c) => ({
       scene_order: c.scene_order,
       voiceover: c.voiceover ?? undefined,
@@ -235,6 +252,15 @@ export async function applyPendingEdit(projectId: string, businessId: string, ac
   });
   await q("UPDATE projects SET pending_edit = NULL WHERE id = $1", [projectId]);
   return r;
+}
+
+/** The plan's voice fields applied over this video's current voice choice. */
+export function voiceFromPlan(plan: EditPlan, p: { voice: Record<string, unknown> | null }): VideoVoiceChoice | null | undefined {
+  const v = plan.voice;
+  if (!v || (!v.voice_id && !v.style && !v.speed)) return undefined;
+  const cur = normalizeVideoVoice(p.voice) ?? { voice_id: null, style: null, speed: null };
+  const speed = v.speed === "slower" ? 0.9 : v.speed === "faster" ? 1.1 : v.speed === "normal" ? 1 : cur.speed;
+  return normalizeVideoVoice({ voice_id: v.voice_id ?? cur.voice_id, style: v.style ?? cur.style, speed });
 }
 
 /** The plan's music fields applied over this video's current music choice. */
