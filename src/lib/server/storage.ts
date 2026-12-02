@@ -98,13 +98,23 @@ export async function removeFile(p: string | null | undefined): Promise<void> {
   }
 }
 
-/** Signed URL for the dashboard (served by /api/media). */
-export function signedUrl(p: string | null | undefined, ttlSeconds = 3600): string | null {
+/**
+ * Signed URL for the dashboard (served by /api/media). The expiry is rounded to a
+ * fixed window, so the same file gets the same URL on every page refresh and the
+ * browser reuses its cached copy instead of downloading it again. A link stays
+ * valid for at least ttlSeconds and at most twice that.
+ */
+export function signedUrl(p: string | null | undefined, ttlSeconds = 3600, size?: "small"): string | null {
   if (!p) return null;
   const rel = safeRel(p);
-  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const exp = stableExpiry(ttlSeconds);
   const sig = hmac(`media:${rel}:${exp}`);
-  return `/api/media/${rel.split("/").map(encodeURIComponent).join("/")}?exp=${exp}&sig=${sig}`;
+  return `/api/media/${rel.split("/").map(encodeURIComponent).join("/")}?exp=${exp}&sig=${sig}${size === "small" ? "&size=small" : ""}`;
+}
+
+export function stableExpiry(ttlSeconds: number, nowMs = Date.now()): number {
+  const window = Math.max(60, Math.floor(ttlSeconds));
+  return (Math.floor(nowMs / 1000 / window) + 2) * window;
 }
 
 export function verifySignedUrl(rel: string, exp: string | null, sig: string | null): boolean {
@@ -127,6 +137,49 @@ export async function resolvePublicLink(token: string): Promise<string | null> {
 
 export async function revokePublicLink(token: string | null | undefined): Promise<void> {
   if (token) await q("UPDATE public_links SET revoked_at = now() WHERE token = $1", [token]);
+}
+
+/** Signed Supabase URLs, reused while still valid so a cached redirect keeps pointing at the same address. */
+const directCache = new Map<string, { url: string; until: number }>();
+
+/**
+ * A short-lived URL straight to Supabase Storage, so the file goes from Supabase to
+ * the browser without passing through (and being billed by) this server.
+ * null when Supabase is not configured or the object does not exist.
+ */
+export async function directUrl(p: string, validUntil: number, download?: string): Promise<string | null> {
+  const sb = supabase();
+  if (!sb) return null;
+  const rel = safeRel(p);
+  const key = `${rel}|${validUntil}`;
+  const now = Math.floor(Date.now() / 1000);
+  let hit = directCache.get(key);
+  if (!hit || hit.until <= now) {
+    const expiresIn = Math.max(60, validUntil - now + 600);
+    const res = await fetch(`${sb.url}/storage/v1/object/sign/${sb.bucket}/${rel.split("/").map(encodeURIComponent).join("/")}`, {
+      method: "POST",
+      headers: { apikey: sb.key, Authorization: `Bearer ${sb.key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ expiresIn }),
+    }).catch(() => null);
+    if (!res?.ok) return null;
+    const body = (await res.json().catch(() => null)) as { signedURL?: string; signedUrl?: string } | null;
+    const signed = body?.signedURL ?? body?.signedUrl;
+    if (!signed) return null;
+    hit = { url: signed.startsWith("http") ? signed : `${sb.url}/storage/v1${signed.startsWith("/") ? "" : "/"}${signed}`, until: now + expiresIn - 300 };
+    if (directCache.size > 2000) directCache.clear();
+    directCache.set(key, hit);
+  }
+  return download ? `${hit.url}${hit.url.includes("?") ? "&" : "?"}download=${encodeURIComponent(download)}` : hit.url;
+}
+
+/** Whether the object exists (in Supabase when configured, else on disk). */
+export async function fileExists(p: string): Promise<boolean> {
+  const rel = safeRel(p);
+  if (fs.existsSync(localFile(rel))) return true;
+  const sb = supabase();
+  if (!sb) return false;
+  const res = await fetch(`${sb.url}/storage/v1/object/authenticated/${sb.bucket}/${rel}`, { method: "HEAD", headers: { apikey: sb.key, Authorization: `Bearer ${sb.key}` } }).catch(() => null);
+  return Boolean(res?.ok);
 }
 
 export function absoluteUrl(relative: string): string {

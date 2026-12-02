@@ -7,8 +7,9 @@ export function fmtDate(d: Date | string | null | undefined): string {
   return new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+/** A small (540px wide) copy of a photo, for cards and grids. */
 export function thumbUrl(path: string | null | undefined) {
-  return signedUrl(path, 3600) ?? "";
+  return signedUrl(path, 3600, "small") ?? "";
 }
 
 export async function notifications(businessId: string, limit = 8) {
