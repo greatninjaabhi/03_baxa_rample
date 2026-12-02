@@ -192,6 +192,8 @@ describe("Manual Mode", () => {
     expect(jobs[1]).toMatchObject({ model_id: "gemini-omni-1-2-flash", provider: "pika", status: "succeeded", attempt_number: 2 });
     // No Higgsfield model was sent to Pika.
     expect((await db.q("SELECT 1 FROM render_jobs WHERE provider = 'pika' AND model_id <> 'gemini-omni-1-2-flash'")).length).toBe(0);
+    // Higgsfield "has credits again" for the tests that follow.
+    await db.q("UPDATE render_jobs SET finished_at = now() - interval '2 hours' WHERE id = $1", [jobs[0].id]);
     const fv = (await latestFinalVideo(projectId))!;
     expect(fv.technical_check_status).toBe("passed");
     const pr = await probe(await localPath(fv.file_path!));

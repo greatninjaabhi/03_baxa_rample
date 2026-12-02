@@ -2,7 +2,7 @@
 // There is no spend gate or credit cap: every queued scene job is submitted.
 // Spend is still recorded in the monthly ledger for reporting.
 import { nextAutomaticAttempt } from "../../core/pipeline-rules";
-import { billedDuration, type RegistryModel } from "../../core/router-rules";
+import { hardConstraintErrors, TEXT_TAG, type RegistryModel } from "../../core/router-rules";
 import { audit } from "../audit";
 import { newId, one, q, json } from "../db";
 import { getAdapter, isOutOfCredits } from "../providers";
@@ -107,9 +107,9 @@ export async function rerenderForQa(sceneId: string, reason: string): Promise<"q
   }
   const { LIMITS } = await import("../../core/vocab");
   const tried = new Set(attempts.map((a) => a.model_id));
-  const available = await availableModels();
+  const available = await modelsForScene(scene);
   const ok = new Set(available.map((m) => m.model_id));
-  const candidates = [...scene.fallback_model_ids.filter((id) => ok.has(id)), ...available.filter((m) => billedDuration(m, Number(scene.duration_s)) !== null).map((m) => m.model_id)];
+  const candidates = [...scene.fallback_model_ids.filter((id) => ok.has(id)), ...available.map((m) => m.model_id)];
   const nextModel = candidates.find((m) => !tried.has(m));
   if (attempts.length >= LIMITS.maxRenderAttemptsPerScene || !nextModel) {
     await markSceneForReview(scene, v, `failed the visual check and has no attempts left (${reason})`.slice(0, 120));
@@ -241,11 +241,18 @@ export async function availableModels(): Promise<RegistryModel[]> {
  * nothing, any other available model that can cover the scene (for example Gemini Omni on Pika).
  */
 async function liveFallbacks(scene: SceneRow): Promise<string[]> {
-  const available = await availableModels();
+  const available = await modelsForScene(scene);
   const ok = new Set(available.map((m) => m.model_id));
   const kept = scene.fallback_model_ids.filter((id) => ok.has(id));
   if (kept.length || !scene.fallback_model_ids.length) return kept;
-  return available.filter((m) => billedDuration(m, Number(scene.duration_s)) !== null).map((m) => m.model_id);
+  return available.map((m) => m.model_id);
+}
+
+/** Available models that can take this scene: long enough, and never a text-warping model on a photo with text. */
+async function modelsForScene(scene: SceneRow): Promise<RegistryModel[]> {
+  const photo = scene.background_asset_id ? await q<{ text_visible: boolean }>("SELECT text_visible FROM assets WHERE id = $1", [scene.background_asset_id]) : [];
+  const target = { duration_s: Number(scene.duration_s), tags: photo[0]?.text_visible ? [TEXT_TAG] : [] };
+  return (await availableModels()).filter((m) => hardConstraintErrors(m, target).length === 0);
 }
 
 export async function pollSubmittedJobs(now = new Date()): Promise<number> {

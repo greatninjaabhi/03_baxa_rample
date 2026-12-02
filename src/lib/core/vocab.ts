@@ -56,6 +56,7 @@ export const ROUTER_TAGS = [
   "storefront exterior",
   "subtle light change",
   "product detail",
+  "visible text",
 ] as const;
 export type RouterTag = (typeof ROUTER_TAGS)[number];
 
@@ -105,6 +106,8 @@ export const LIMITS = {
   sceneMin: 1,
   sceneMax: 8,
   hookMax: 3,
+  /** A scene whose photo shows text (a sign, logo or menu) stays short: video models warp text more the longer a clip runs. */
+  textSceneMax: 5,
   scenesTargetMin: 3,
   scenesTargetMax: 5,
   overlayMaxChars: 90,
@@ -140,6 +143,7 @@ export function sceneRouterTags(input: {
   area?: string | null;
   angle?: string | null;
   facesVisible?: boolean;
+  textVisible?: boolean;
   motionTags?: string[];
   subjectDescription?: string | null;
   motionPrompt?: string;
@@ -147,6 +151,7 @@ export function sceneRouterTags(input: {
   const tags = new Set<RouterTag>();
   const text = `${input.subjectDescription ?? ""} ${input.motionPrompt ?? ""}`.toLowerCase();
   if (input.facesVisible) tags.add("face visible");
+  if (input.textVisible) tags.add("visible text");
   if (input.shotType === "from_behind" || input.angle === "from_behind" || input.shotType === "over_the_shoulder") tags.add("back-of-person");
   if (input.shotType === "wide" || input.area === "interior_wide") tags.add("wide interior");
   if (input.area === "storefront" || input.area === "sign") tags.add("storefront exterior");

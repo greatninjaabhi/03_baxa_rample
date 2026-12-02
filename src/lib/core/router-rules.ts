@@ -56,9 +56,16 @@ export function sceneCredits(model: RegistryModel, sceneDuration: number): numbe
   return d === null ? 0 : Math.round(d * Number(model.cost_per_second) * 10000) / 10000;
 }
 
-/** Hard constraints first: start image, aspect ratio, duration (Section 5.3). */
-export function hardConstraintErrors(model: RegistryModel, scene: Pick<RoutableScene, "duration_s">): string[] {
+/**
+ * Photos with text (signs, logos, menus) go only to models that keep text readable. A model that
+ * lists "visible text" in avoid_for (Wan, Gemini Omni) is never used for them, not even as a fallback.
+ */
+export const TEXT_TAG = "visible text";
+
+/** Hard constraints first: start image, aspect ratio, duration (Section 5.3), and no text-warping model on a text photo. */
+export function hardConstraintErrors(model: RegistryModel, scene: Pick<RoutableScene, "duration_s"> & { tags?: string[] }): string[] {
   const errors: string[] = [];
+  if (scene.tags?.includes(TEXT_TAG) && model.avoid_for.includes(TEXT_TAG)) errors.push("warps text, and this scene's photo shows text");
   if (!model.start_image_support) errors.push("does not animate from a supplied photo");
   if (!model.aspect_ratios.includes(TARGET_ASPECT)) errors.push(`does not support ${TARGET_ASPECT}`);
   if (billedDuration(model, Number(scene.duration_s)) === null) errors.push(`cannot cover a ${scene.duration_s}s scene`);
@@ -66,7 +73,7 @@ export function hardConstraintErrors(model: RegistryModel, scene: Pick<RoutableS
 }
 
 /** Server-side validation of a router pick (Section 5.1 step 4, FR-13). */
-export function validatePick(modelId: string | null, scene: Pick<RoutableScene, "duration_s">, models: RegistryModel[]): { ok: boolean; error?: string } {
+export function validatePick(modelId: string | null, scene: Pick<RoutableScene, "duration_s"> & { tags?: string[] }, models: RegistryModel[]): { ok: boolean; error?: string } {
   if (!modelId) return { ok: false, error: "no model picked" };
   const m = models.find((x) => x.model_id === modelId);
   if (!m) return { ok: false, error: `model ${modelId} is not in the registry` };

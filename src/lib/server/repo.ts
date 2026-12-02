@@ -83,7 +83,7 @@ export async function getAssets(businessId: string): Promise<Asset[]> {
 export async function assetEligibility(businessId: string): Promise<AssetEligibility[]> {
   return (await getAssets(businessId)).map((a) => {
     const e = photoEligibility(a);
-    return { id: a.id, eligible: e.eligible, reason: e.reason };
+    return { id: a.id, eligible: e.eligible, reason: e.reason, text_visible: Boolean(a.text_visible) };
   });
 }
 

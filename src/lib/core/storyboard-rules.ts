@@ -7,6 +7,8 @@ export interface AssetEligibility {
   id: string;
   eligible: boolean;
   reason?: string;
+  /** The photo shows text (a sign, logo or menu). */
+  text_visible?: boolean;
 }
 
 export interface StoryboardCheck {
@@ -86,6 +88,8 @@ export function validateStoryboard(
     const n = i + 1;
     const d = Number(s.duration_s);
     if (!(d >= LIMITS.sceneMin && d <= LIMITS.sceneMax)) errors.push(`Scene ${n} lasts ${s.duration_s}s; each scene must be ${LIMITS.sceneMin} to ${LIMITS.sceneMax}s.`);
+    else if (d > LIMITS.textSceneMax && assetMap.get(s.background_asset_id)?.text_visible)
+      errors.push(`Scene ${n} lasts ${s.duration_s}s, but its photo shows text (a sign, logo or menu); keep it ${LIMITS.textSceneMax}s or less so the text stays sharp.`);
     if (s.on_screen_text.length > LIMITS.overlayMaxChars) errors.push(`Scene ${n} overlay text is ${s.on_screen_text.length} characters; the limit is ${LIMITS.overlayMaxChars}.`);
     const words = countWords(s.voiceover);
     const maxWords = maxVoiceoverWords(d);

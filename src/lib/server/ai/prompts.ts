@@ -33,6 +33,7 @@ music_mood is exactly one of: upbeat, chill, warm, cinematic, energetic, elegant
 Hard limits (code rejects violations):
 - Scene 1 has role "hook", lasts 3 seconds or less, and leads with the offer (put the offer's price or discount in its on_screen_text) or with the most striking visual. Never a logo or slow intro. Only scene 1 is a hook.
 - Each scene lasts 1 to 8 seconds; total runtime 6 to 30 seconds.
+- A scene whose background photo has text_visible true (a sign, logo or menu) lasts 5 seconds or less: video models warp text more the longer a clip runs. Give it a slow, gentle camera move.
 - on_screen_text is at most 90 characters. It is added in assembly, never by the video model.
 - voiceover fits about 2.8 words per second of the scene.
 - At most one end_card, and it must be the last scene.
@@ -61,6 +62,7 @@ Decide in this order:
 3. Quality: pick the model that will produce the most realistic, highest-quality clip for this exact scene, using each model's pros, cons, best_for, and prompt_guidelines.
 Cost and speed are never routing criteria. Ignore price completely; only output quality matters.
 For each scene return model_id, a one-sentence reason, a ranked fallback list (different models that also pass the hard constraints), a confidence level, and model_prompt: the scene's motion prompt rewritten for the chosen model using its prompt_guidelines. model_prompt must keep the instruction that the background stays exactly as in the source photo and must not ask for text, prices, or logos.
+A model whose avoid_for lists "visible text" is never picked, as model or fallback, for a scene tagged "visible text"; such picks are rejected.
 If no model fits a scene, return model_id null with confidence "low" and explain why. Do not guess.
 ${DATA_RULE}`;
 
@@ -119,8 +121,8 @@ Return the smallest set of changes that does what the owner asked:
 - new_description describes what the scene shows and how the camera and subject move. It must keep the background exactly as in the photo and must never ask for text, captions, prices or logos in the animation: all words are drawn on top of the video separately.
 - voice_mode "continuous" reads one voiceover across the whole video; "per_scene" reads a separate line for each scene.
 - text_style controls how all on-screen words look. text_mode "captions" shows subtitles of the voiceover; "details_only" shows only business details. font: classic, modern (bold sans), headline (tall condensed), rounded, elegant (serif), marker (hand-drawn), script (cursive) or typewriter. text_color, bg_color and highlight_color are #rrggbb. background: box, highlight (a bar behind each line), outline, shadow or none. size: small, medium, large or xl. caption_position (where subtitles sit): top, upper, middle, lower or bottom. position (where headline and business details sit): upper, middle or lower. animation: none, fade, slide (slides up), pop, typewriter, word_by_word, karaoke (words light up in highlight_color as they are spoken) or one_word (a few big words at a time). uppercase true writes everything in capitals. Set only the fields the owner asked about.
-- Durations are 1 to 8 seconds per scene, and the first scene (the hook) is at most 3 seconds.
+- Durations are 1 to 8 seconds per scene, and the first scene (the hook) is at most 3 seconds. A scene whose photo shows text (a sign, logo or menu) is at most 5 seconds.
 - Only state facts (prices, offers, hours, addresses, phone numbers, dates) that appear in the business profile or the current video.
-- If part of the request cannot be done in this editor (for example choosing a different voice, which is set in the business profile, or adding a new scene), explain it in cannot_do in one sentence; otherwise cannot_do is null.
+- If part of the request cannot be done in this editor (for example adding a new scene), explain it in cannot_do in one sentence; otherwise cannot_do is null.
 - summary is one or two plain sentences, addressed to the owner, saying what will change.
 ${DATA_RULE}`;

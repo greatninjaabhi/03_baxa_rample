@@ -414,17 +414,18 @@ async function routeScenes(brief: Brief, scenes: (SceneDraft & { detail_text?: s
   const out: RoutedScene[] = scenes.map((s, i) => ({ ...s, detail_text: s.detail_text ?? null, scene_order: i + 1, model_id: null, fallback_model_ids: [], model_prompt: null, route_flag: null, est_credits: 0, reused_from_scene_id: null, clip_path: null, decision: null }));
   const tagsFor = (s: SceneDraft) => {
     const a = assetMap.get(s.background_asset_id);
-    return sceneRouterTags({ shotType: s.shot_type, area: a?.area, angle: a?.angle, facesVisible: a?.faces_visible, motionTags: a?.motion_tags, subjectDescription: s.subject_description, motionPrompt: s.motion_prompt });
+    return sceneRouterTags({ shotType: s.shot_type, area: a?.area, angle: a?.angle, facesVisible: a?.faces_visible, textVisible: a?.text_visible, motionTags: a?.motion_tags, subjectDescription: s.subject_description, motionPrompt: s.motion_prompt });
   };
   const fill = (r: RoutedScene, m: RegistryModel | undefined) => {
     r.est_credits = m ? sceneCredits(m, Number(r.duration_s)) : 0;
   };
+  const tagged = (r: RoutedScene) => ({ ...r, tags: tagsFor(r) });
   const toClaude: RoutedScene[] = [];
   for (const r of out) {
     const prev = previous?.find((p) => p.scene_order === r.scene_order && sameRouteInputs(toDraft(p), r) && p.model_id);
-    if (prev && validatePick(prev.model_id, r, registry).ok) {
+    if (prev && validatePick(prev.model_id, tagged(r), registry).ok) {
       r.model_id = prev.model_id;
-      r.fallback_model_ids = prev.fallback_model_ids.filter((f) => validatePick(f, r, registry).ok);
+      r.fallback_model_ids = prev.fallback_model_ids.filter((f) => validatePick(f, tagged(r), registry).ok);
       r.model_prompt = prev.model_prompt;
       if (prev.render_status === "done" && prev.clip_path) {
         // FR-22: an unchanged, already-rendered scene is reused, not re-rendered.
@@ -437,9 +438,9 @@ async function routeScenes(brief: Brief, scenes: (SceneDraft & { detail_text?: s
       continue;
     }
     const pin = pins.find((p) => p.shot_type === r.shot_type);
-    if (pin && validatePick(pin.model_id, r, registry).ok) {
+    if (pin && validatePick(pin.model_id, tagged(r), registry).ok) {
       const ranked = rankModels({ scene_order: r.scene_order, duration_s: Number(r.duration_s), shot_type: r.shot_type, treatment: "animate", tags: tagsFor(r) }, registry);
-      const fb = pin.fallback_model_id && validatePick(pin.fallback_model_id, r, registry).ok ? pin.fallback_model_id : ranked.find((m) => m.model_id !== pin.model_id)?.model_id;
+      const fb = pin.fallback_model_id && validatePick(pin.fallback_model_id, tagged(r), registry).ok ? pin.fallback_model_id : ranked.find((m) => m.model_id !== pin.model_id)?.model_id;
       r.model_id = pin.model_id;
       r.fallback_model_ids = fb ? [fb] : []; // a pinned scene gets one automatic fallback
       r.model_prompt = null; // Claude does not write a model_prompt for pinned scenes
@@ -497,7 +498,7 @@ async function routeScenes(brief: Brief, scenes: (SceneDraft & { detail_text?: s
       const ranked = rankModels({ scene_order: r.scene_order, duration_s: Number(r.duration_s), shot_type: r.shot_type, treatment: "animate", tags: input.tags }, registry);
       const acc = accepted.get(r.scene_order);
       if (acc && acc.pick.model_id) {
-        const fallbacks = acc.pick.fallback.filter((f) => f !== acc.pick.model_id && validatePick(f, r, registry).ok);
+        const fallbacks = acc.pick.fallback.filter((f) => f !== acc.pick.model_id && validatePick(f, tagged(r), registry).ok);
         if (fallbacks.length === 0) {
           const alt = ranked.find((m) => m.model_id !== acc.pick.model_id);
           if (alt) fallbacks.push(alt.model_id);
