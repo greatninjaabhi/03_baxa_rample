@@ -31,6 +31,7 @@ const { prepareProject } = await import("@/lib/server/pipeline/prepare");
 const social = await import("@/lib/server/pipeline/social");
 const { tick } = await import("@/lib/server/jobs");
 const { latestFinalVideo, restyleVideo } = await import("@/lib/server/pipeline/assemble");
+const { needsYou } = await import("@/lib/server/studio");
 
 let owner: { id: string };
 let businessId: string;
@@ -94,6 +95,26 @@ describe("Create & post automatically", () => {
     await db.q("UPDATE final_videos SET publish_state = 'not_posted' WHERE id = $1", [fv.id]);
     const again = await restyleVideo(id, businessId, owner.id, { text_mode: "captions" });
     expect(await db.q("SELECT 1 FROM publish_jobs WHERE final_video_id = $1", [again.id])).toHaveLength(0);
+  });
+
+  it("Let me watch it first: made without stopping, then waits for the owner and shows on Home", async () => {
+    const p = await sb.createManualProject({ businessId, actor: owner.id, prompt: "Show off the shop", deferBrief: true });
+    await db.q("UPDATE projects SET autopilot = true, autopilot_post = false WHERE id = $1", [p.id]);
+    expect(await prepareProject(p.id, businessId, owner.id)).toBe("approved");
+    expect(await drive.driveProject(p.id, Date.now() + 10 * 60_000)).toBe(false);
+    const fv = (await latestFinalVideo(p.id))!;
+    expect(fv.technical_check_status).toBe("passed");
+    expect(fv.publish_state).toBe("not_posted");
+    expect(await db.q("SELECT 1 FROM publish_jobs WHERE final_video_id = $1", [fv.id])).toHaveLength(0);
+    const waiting = await needsYou(businessId);
+    expect(waiting.find((w) => w.projectId === p.id)?.kind).toBe("ready");
+    // A plan waiting for approval is listed too; a posted video is not.
+    const plan = await sb.createManualProject({ businessId, actor: owner.id, prompt: "Show the chairs" });
+    await sb.generateStoryboard(plan.id, owner.id);
+    const after = await needsYou(businessId);
+    expect(after.find((w) => w.projectId === plan.id)?.kind).toBe("plan");
+    const posted = await db.q<{ project_id: string }>("SELECT project_id FROM final_videos WHERE publish_state = 'posted'");
+    for (const r of posted) expect(after.some((w) => w.projectId === r.project_id)).toBe(false);
   });
 
   it("stores a background failure for the project page, and Try again resumes it", async () => {

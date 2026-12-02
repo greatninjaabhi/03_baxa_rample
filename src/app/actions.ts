@@ -206,7 +206,7 @@ export async function deleteAssetAction(f: FormData) {
 
 export async function newProjectAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  await act("/dashboard", async () => {
+  await act("/create", async () => {
     const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt") });
     return `/projects/${p.id}`;
   });
@@ -232,15 +232,17 @@ async function prepareInBackground(projectId: string, businessId: string, actor:
 export async function createVideoAction(f: FormData) {
   const started = Date.now();
   const { user, businessId } = await requireUser();
-  const automatic = s(f, "mode") === "auto";
-  await act("/dashboard", async () => {
-    if (automatic && !b(f, "acknowledged")) throw new UserError("Tick the box to acknowledge the heads-up, or choose Edit manually instead.");
+  // "plan": show me the plan first (nothing is made until I approve). "watch": make it, then
+  // wait for me to post it. "post" (or the old "auto"): make it and post it by itself.
+  const raw = s(f, "mode");
+  const mode = raw === "auto" ? "post" : raw === "watch" || raw === "post" ? raw : "plan";
+  await act("/create", async () => {
     const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt"), deferBrief: true });
     const title = s(f, "title").slice(0, 80);
     if (title) await q("UPDATE projects SET title = $2, updated_at = now() WHERE id = $1", [p.id, title]);
-    if (automatic) {
-      await q("UPDATE projects SET autopilot = true WHERE id = $1", [p.id]);
-      await audit(user.id, "autopilot.acknowledged", "project", p.id);
+    if (mode !== "plan") {
+      await q("UPDATE projects SET autopilot = true, autopilot_post = $2 WHERE id = $1", [p.id, mode === "post"]);
+      await audit(user.id, mode === "post" ? "autopilot.acknowledged" : "autopilot.watch_first", "project", p.id);
     }
     after(() => prepareInBackground(p.id, businessId, user.id, started));
     return `/projects/${p.id}`;
@@ -273,14 +275,14 @@ export async function continueManuallyAction(f: FormData) {
 
 export async function suggestIdeasAction() {
   const { user, businessId } = await requireUser();
-  await act("/dashboard#ideas", async () => {
+  await act("/create#ideas", async () => {
     await suggestIdeas(businessId, user.id);
   });
 }
 
 export async function pickIdeaAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  await act("/dashboard#ideas", async () => `/projects/${(await pickConcept(s(f, "concept_id"), businessId, user.id)).id}`);
+  await act("/create#ideas", async () => `/projects/${(await pickConcept(s(f, "concept_id"), businessId, user.id)).id}`);
 }
 
 export async function answerQuestionAction(f: FormData) {
@@ -401,13 +403,13 @@ export async function deleteProjectAction(f: FormData) {
   const id = s(f, "project_id");
   await act(`/projects/${id}`, async () => {
     const r = await deleteProject(id, businessId, user.id);
-    return withParam("/dashboard", "ok", `Project deleted.${r.notCancellable ? ` ${r.notCancellable} provider job(s) could not be cancelled and will finish.` : ""}`);
+    return withParam("/drafts", "ok", `Video deleted.${r.notCancellable ? ` ${r.notCancellable} provider job(s) could not be cancelled and will finish.` : ""}`);
   });
 }
 
 export async function feedbackAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  const back = s(f, "back") || "/dashboard";
+  const back = s(f, "back") || "/drafts";
   await act(back, async () => {
     const thumb = s(f, "thumb") === "down" ? "down" : "up";
     const stars = s(f, "stars") ? Number(s(f, "stars")) : null;
@@ -419,7 +421,7 @@ export async function feedbackAction(f: FormData) {
 
 export async function captionAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  const back = s(f, "back") || "/dashboard";
+  const back = s(f, "back") || "/drafts";
   await act(back, async () => {
     await editCaption(s(f, "final_video_id"), businessId, user.id, s(f, "caption"), s(f, "hashtags"));
     return withParam(back, "ok", "Caption saved.");
@@ -428,7 +430,7 @@ export async function captionAction(f: FormData) {
 
 export async function postManualAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  const back = s(f, "back") || "/dashboard";
+  const back = s(f, "back") || "/drafts";
   await act(back, async () => {
     const { fv, p } = await videoForOwner(s(f, "final_video_id"), businessId);
     // A video held because Automatic Mode was turned off keeps the manual path (AM4-1).
@@ -448,7 +450,7 @@ export async function postManualAction(f: FormData) {
 /** Posting results: put a failed Instagram post back in the queue, on the current connection. */
 export async function retryPostAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  const back = s(f, "back") || "/dashboard";
+  const back = s(f, "back") || "/drafts";
   await act(back, async () => {
     const { fv } = await videoForOwner(s(f, "final_video_id"), businessId);
     const conn = await liveConnection(businessId);
@@ -465,7 +467,7 @@ export async function retryPostAction(f: FormData) {
 
 export async function exportAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  await act("/dashboard", async () => {
+  await act("/drafts", async () => {
     const { fv } = await videoForOwner(s(f, "final_video_id"), businessId);
     if (!fv.file_path) throw new UserError("This video file is not available.");
     await recordExport(fv.id, user.id);
@@ -818,21 +820,26 @@ export async function tickNowAction() {
 // ------------------------------------------------------------- advanced editor
 
 const editorPage = (id: string) => `/projects/${id}/editor`;
+/** Where an editor action returns: the video page or the advanced editor of the same project. */
+const editorBack = (f: FormData, id: string) => {
+  const b = s(f, "back");
+  return b === `/projects/${id}` || b === editorPage(id) ? b : editorPage(id);
+};
 
 /** What the owner is told after an editor change: exactly what is redone, and what is not. */
-function editorOutcome(id: string, r: editor.EditorResult, started: number): string {
+function editorOutcome(id: string, r: editor.EditorResult, started: number, page = editorPage(id)): string {
   if (r.kind === "render") {
     keepMoving(id, started);
     const list = r.rerender.length === 1 ? `scene ${r.rerender[0]}` : `scenes ${r.rerender.join(", ")}`;
-    return withParam(editorPage(id), "ok", r.rerender.length ? `Re-animating ${list} only. Every other scene is reused; the new video will be ready in a few minutes.` : "Updating the video from the scenes you already have. No scene is re-animated.");
+    return withParam(page, "ok", r.rerender.length ? `Re-animating ${list} only. Every other scene is reused; the new video will be ready in a few minutes.` : "Updating the video from the scenes you already have. No scene is re-animated.");
   }
   if (r.kind === "reassemble" && r.reassemble) {
     const { versionId, style } = r.reassemble;
     after(() => editor.reassembleForEditor(versionId, style));
-    return withParam(editorPage(id), "ok", "Updating the video from the scenes you already have. No scene is re-animated.");
+    return withParam(page, "ok", "Updating the video from the scenes you already have. No scene is re-animated.");
   }
-  if (r.kind === "saved") return withParam(editorPage(id), "ok", "Saved. The video itself did not need to change.");
-  return withParam(editorPage(id), "warn", "Nothing changed.");
+  if (r.kind === "saved") return withParam(page, "ok", "Saved. The video itself did not need to change.");
+  return withParam(page, "warn", "Nothing changed.");
 }
 
 function editorError(e: unknown): never {
@@ -901,10 +908,13 @@ export async function editorSceneAction(f: FormData) {
 export async function editorAskAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
-  await act(`${editorPage(id)}#ask`, async () => {
+  const page = editorBack(f, id);
+  await act(`${page}#ask`, async () => {
     const pending = await editor.planEdit(id, businessId, user.id, s(f, "instruction"));
     const nothing = !pending.plan.scenes.length && !pending.plan.voice_mode && pending.plan.caption === null && pending.plan.hashtags === null && !pending.plan.text_style;
-    return withParam(`${editorPage(id)}#ask`, nothing ? "warn" : "ok", nothing ? pending.plan.cannot_do ?? "Rample did not find anything to change. Try saying it another way." : "Here is the plan. Check it, then apply it.");
+    // Nothing to apply: do not leave an empty plan with a "Make this change" button behind.
+    if (nothing) await editor.discardPendingEdit(id, businessId);
+    return withParam(`${page}#ask`, nothing ? "warn" : "ok", nothing ? pending.plan.cannot_do ?? "Rample did not find anything to change. Try saying it another way." : "Here is the plan. Check it, then apply it.");
   });
 }
 
@@ -912,9 +922,10 @@ export async function editorApplyPlanAction(f: FormData) {
   const started = Date.now();
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
-  await act(`${editorPage(id)}#ask`, async () => {
+  const page = editorBack(f, id);
+  await act(`${page}#ask`, async () => {
     try {
-      return editorOutcome(id, await editor.applyPendingEdit(id, businessId, user.id), started);
+      return editorOutcome(id, await editor.applyPendingEdit(id, businessId, user.id), started, page);
     } catch (e) {
       editorError(e);
     }
@@ -924,5 +935,6 @@ export async function editorApplyPlanAction(f: FormData) {
 export async function editorDiscardPlanAction(f: FormData) {
   const { businessId } = await requireUser();
   const id = s(f, "project_id");
-  await act(`${editorPage(id)}#ask`, async () => editor.discardPendingEdit(id, businessId));
+  const page = editorBack(f, id);
+  await act(`${page}#ask`, async () => editor.discardPendingEdit(id, businessId));
 }

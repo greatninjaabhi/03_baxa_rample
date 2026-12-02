@@ -12,8 +12,8 @@ function Buttons({ count }: { count: number }) {
   const off = pending || count === 0;
   return (
     <>
-      <button type="submit" name="op" value="disable" disabled={off}>Disable</button>
-      <button type="submit" name="op" value="enable" disabled={off}>Enable</button>
+      <button type="submit" name="op" value="disable" disabled={off}>Turn off</button>
+      <button type="submit" name="op" value="enable" disabled={off}>Turn on</button>
       <button
         type="submit"
         name="op"
@@ -52,7 +52,7 @@ export function BulkPhotoBar({ formId, action, total }: { formId: string; action
       <button type="button" className="ghost" onClick={() => setAll(false)} disabled={!count}>Clear</button>
       <span className="bulk-sep" aria-hidden="true" />
       <Buttons count={count} />
-      <span className="small muted">Disabled photos stay here but are never used in new videos.</span>
+      <span className="small muted">Turned-off photos stay here but are never used in new videos.</span>
     </Form>
   );
 }

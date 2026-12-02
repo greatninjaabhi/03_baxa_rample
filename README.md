@@ -26,7 +26,7 @@ Schema changes are in `db/migrations/0009_automatic_mode_v4.sql` (there is still
 
 ## UI: Create → Post → Results
 
-The app follows the team's Figma flow (dark navy, orange accent): a top bar, an icon rail, and a sub-nav per section. Content Studio has **Create** (`/dashboard`), **Draft** (`/drafts`) and **Posted** (`/posted`). Each project page (`/projects/[id]`) shows the screen for its stage:
+The app keeps the team's colors (dark navy, orange accent) and is written for busy, non-technical owners: bigger text, plain words, one main action per screen, and everything else under **More options**. The top bar (a bottom bar on phones) has five tabs: **Home** (`/dashboard`: what needs you, make a video, this week's auto-posting), **My videos** (`/drafts`; `/posted` redirects there), **Photos** (`/onboarding`), **My business** (`/profile`, with **Holidays & events** at `/calendar`) and **Auto-posting** (`/marketing`). **Make a video** is `/create`; **Help** is `/help`. The Rample team tools (review queue, video models, operations) are in the Account menu. Each project page (`/projects/[id]`) shows the screen for its stage:
 
 | Stage | Screen |
 | --- | --- |
@@ -38,7 +38,7 @@ The app follows the team's Figma flow (dark navy, orange accent): a top bar, an 
 | Post queued, posting or failed | Posting results, with Reconnect and Retry (no new renders) |
 | Posted (or `?view=results`) | Posted: status, link, cost and caption per platform |
 
-**Create & post automatically** needs the heads-up box ticked. It drafts the storyboard, approves it and, when the video passes its technical check, queues the post through the usual final checks (`projects.autopilot`, migration `0013`, `deliver` in `assemble.ts`). It posts once per project and never without a voiceover. **Edit manually instead** is the same manual path as before. Only Instagram Reels is wired up, so the Figma's TikTok, YouTube, credits/quality and engagement metrics are not shown.
+**Make a video** offers three choices. **Let me watch it first** drafts and approves the plan, makes the video, then waits for the owner (`projects.autopilot` with `autopilot_post = false`, migration `0016`). **Post it for me** does the same and queues the post through the usual final checks (`autopilot_post = true`, `deliver` in `assemble.ts`); it posts once per project and never without a voiceover. **Show me the plan first** is the manual path: edit every scene and word, then approve. The finished-video page has one **Post to Instagram** button and a **Want to change something?** box (the Advanced editor's Ask Rample, shared in `src/components/AskRample.tsx`); the Advanced editor keeps every detailed control. Only Instagram Reels is wired up, so the Figma's TikTok, YouTube, credits/quality and engagement metrics are not shown.
 
 ## Run it
 

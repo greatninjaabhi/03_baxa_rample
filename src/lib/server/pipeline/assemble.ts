@@ -375,7 +375,7 @@ export async function deliver(fvId: string, now = new Date()): Promise<FinalVide
     await notify(p.business_id, "video_ready", `Your video "${p.title}" is ready. Check it and rate it.`, `/projects/${p.id}`);
     if (fv.voice_status === "failed") await notify(p.business_id, "voice_failed", `The voiceover for "${p.title}" could not be generated. Open the video to retry the voiceover.`, `/projects/${p.id}`);
     await audit("assembly", "video.delivered", "final_video", fvId, { origin: p.origin });
-    if (p.origin !== "auto" && p.autopilot && fv.revision <= 1) await autopilotPost(fv, p);
+    if (p.origin !== "auto" && p.autopilot && p.autopilot_post !== false && fv.revision <= 1) await autopilotPost(fv, p);
     return one<FinalVideo>("SELECT * FROM final_videos WHERE id = $1", [fvId]);
   }
   const { approveForPosting, holdBecauseOff, holdForOwner } = await import("./publish");

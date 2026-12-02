@@ -12,14 +12,15 @@ import { latestFinalVideo } from "@/lib/server/pipeline/assemble";
 import { getProject, getScenes, latestVersion, type Version } from "@/lib/server/pipeline/storyboard";
 import { getAssets, getBusiness, getRegistry } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
-import { fmtUsd, projectCosts } from "@/lib/server/usage";
 import { badgeClass, fmtDate, STATUS_LABEL, thumbUrl } from "@/lib/server/views";
 import { Form } from "@/components/Form";
+import { AskRample } from "@/components/AskRample";
+import { editorContext, type PendingEdit } from "@/lib/server/pipeline/editor";
 
 // Approving runs the render driver after the response (see approveAction), within this limit.
 export const maxDuration = 300;
 
-const ROLE_LABEL: Record<string, string> = { hook: "Hook", showcase: "Showcase", proof: "Proof", cta: "Call to action" };
+const ROLE_LABEL: Record<string, string> = { hook: "Opening", showcase: "Showcase", proof: "Proof", cta: "Call to action" };
 const JOB_LABEL: Record<string, string> = { queued: "Queued", publishing: "Posting…", published: "Posted", held: "Held", failed: "Failed" };
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 const short = (t: string, n = 80) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
@@ -62,8 +63,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const back = `/projects/${id}`;
   const technicalOk = fv ? ["passed", "person_approved"].includes(fv.technical_check_status) : false;
   const canPostManual = fv && (p.origin !== "auto" || fv.publish_state === "held") && fv.publish_state !== "posted" && (technicalOk || fv.voice_status === "failed");
-  const cost = (await projectCosts([id])).get(id) ?? { video: 0, claude: 0, voice: 0, total: 0 };
-  const modeLabel = p.origin === "auto" ? "Scheduled (Automatic Mode)" : p.autopilot ? "Create & post automatically" : p.origin === "suggested" ? "From Suggest ideas" : "Manual mode";
+  const modeLabel = p.origin === "auto" ? "Auto-posting" : p.autopilot ? (p.autopilot_post === false ? "Made for you to check" : "Made and posted for you") : p.origin === "suggested" ? "From an idea" : "You checked the plan";
   const firstPhoto = scenes[0] ? assetMap.get(scenes[0].background_asset_id) : undefined;
   const posterSrc = fv?.poster_path ? signedUrl(fv.poster_path, 3600) : firstPhoto ? thumbUrl(firstPhoto.crop_path) : null;
   const runtime = Number(fv?.duration_s ?? shown?.runtime_s ?? 0);
@@ -87,11 +87,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   else stage = "ready";
 
   const TITLES: Record<Stage, string> = {
-    brief: "Brief",
-    manual: "Manual mode",
-    generating: "Creating your video",
+    brief: "Planning your video",
+    manual: "Check the plan",
+    generating: "Making your video",
     ready: "Your video is ready",
-    posting: "Posting results",
+    posting: "Posting your video",
     posted: fv?.publish_state === "posted" ? "Posted" : "Results",
   };
   const isPosted = fv?.publish_state === "posted";
@@ -102,10 +102,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     </Form>
   );
   const actions =
-    stage === "manual" ? <><span className="btn blue sm" aria-hidden="true"><Icon name="pencil" size="sm" /> Manual mode</span>{deleteForm()}</>
-    : stage === "ready" ? <><Link href={`${back}/editor`} className="btn outline"><Icon name="pencil" size="sm" /> Advanced editor</Link>{deleteForm()}</>
-    : stage === "posted" || stage === "posting" ? <><Link href={`${back}/editor`} className="btn ghost">Advanced editor</Link><Link href="/dashboard" className="btn primary"><Icon name="plus" size="sm" /> Create new video</Link>{deleteForm()}</>
-    : stage === "brief" ? deleteForm()
+    stage === "manual" || stage === "brief" ? deleteForm()
+    : stage === "ready" ? <Link href={`${back}/editor`} className="btn outline"><Icon name="pencil" size="sm" /> Advanced editor</Link>
+    : stage === "posted" || stage === "posting" ? <><Link href={`${back}/editor`} className="btn ghost">Advanced editor</Link><Link href="/create" className="btn primary"><Icon name="plus" size="sm" /> New video</Link></>
     : null;
 
   // ------------------------------------------------------------ shared pieces
@@ -119,12 +118,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       {p.original_prompt && <p className="small muted">“{p.original_prompt}”</p>}
       <div className="kv">
         <div><span className="k">Length</span><span className="v">{runtime ? `${runtime.toFixed(runtime % 1 ? 1 : 0)}s` : "—"}</span></div>
-        <div><span className="k">Shots</span><span className="v">{scenes.length || "—"}</span></div>
-        <div><span className="k">Platforms</span><span className="v">Instagram Reels</span></div>
-        <div><span className="k">Mode</span><span className="v">{modeLabel}</span></div>
-        <div title={`Video renders ${fmtUsd(cost.video)} + Rample ${fmtUsd(cost.claude)} + voice ${fmtUsd(cost.voice)}`}><span className="k">API cost so far</span><span className="v">{fmtUsd(cost.total)}</span></div>
+        <div><span className="k">Scenes</span><span className="v">{scenes.length || "—"}</span></div>
+        <div><span className="k">Posts to</span><span className="v">Instagram Reels</span></div>
+        <div><span className="k">How</span><span className="v">{modeLabel}</span></div>
       </div>
-      <p className="small muted" style={{ marginBottom: 0 }}>Video renders {fmtUsd(cost.video)} · Rample {fmtUsd(cost.claude)} · voice {fmtUsd(cost.voice)}</p>
     </div>
   );
 
@@ -139,13 +136,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         </Form>
       )}
       {fv.voice_status === "builtin" && <div className="small alert warn">This video uses the basic built-in voice. {changeable && <span>Connect ElevenLabs, then <Form action="retryVoiceAction" className="inline"><input type="hidden" name="project_id" value={id} /><button type="submit" className="ghost sm">retry the voiceover</button></Form>.</span>}</div>}
-      {fv.qa_verdict && fv.qa_verdict !== "skipped" && (
-        <p className="small">Visual check: <span className={badgeClass(fv.qa_verdict === "pass" ? "passed" : fv.qa_verdict === "borderline" ? "borderline" : "failed")}>{fv.qa_verdict}</span> <span className="muted">{fv.qa_detail}</span>
-          {p.origin !== "auto" && fv.qa_verdict !== "pass" && <span className="muted"> (a warning only: watch the video before posting)</span>}
-        </p>
+      {fv.qa_verdict && !["skipped", "pass"].includes(fv.qa_verdict) && (
+        <div className="alert warn small">Rample’s check spotted something that may look off: {fv.qa_detail} Watch the video before posting.</div>
       )}
       {fv.publish_state === "awaiting_approval" && fv.expires_at && <p className="small muted">Expires {fmtDate(fv.expires_at)} if not approved.</p>}
-      {fv.technical_check_status === "failed" && <div className="alert warn">The video failed its technical check after a reassembly and is with the Rample team.</div>}
+      {fv.technical_check_status === "failed" && <div className="alert warn">Something went wrong when the video was put together, and it can’t be posted yet. The Rample team has been told.</div>}
     </>
   );
 
@@ -153,23 +148,25 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     <Form action="feedbackAction" className="card stack">
       <input type="hidden" name="final_video_id" value={fv.id} />
       <input type="hidden" name="back" value={back} />
-      <strong>{fv.publish_state === "awaiting_approval" ? "Approve this video for posting?" : "How did this video turn out?"}</strong>
-      <div className="row">
-        <label className="row" style={{ fontWeight: 400 }}><input type="radio" name="thumb" value="up" required /> 👍 {fv.publish_state === "awaiting_approval" ? "Approve and post" : "Thumbs up"}</label>
-        <label className="row" style={{ fontWeight: 400 }}><input type="radio" name="thumb" value="down" /> 👎 {fv.publish_state === "awaiting_approval" ? "Don't post" : "Thumbs down"}</label>
+      <strong style={{ fontSize: 18 }}>{fv.publish_state === "awaiting_approval" ? "Should this video be posted?" : "Did Rample get it right?"}</strong>
+      <div className="pills">
+        <label><input type="radio" name="thumb" value="up" required /> 👍 {fv.publish_state === "awaiting_approval" ? "Yes, post it" : "Yes"}</label>
+        <label><input type="radio" name="thumb" value="down" /> 👎 {fv.publish_state === "awaiting_approval" ? "No, don’t post it" : "Not really"}</label>
       </div>
-      <label htmlFor="reason">Why not? (required for a thumbs down)</label>
-      <textarea id="reason" name="reason" placeholder="What was wrong with it?" />
-      <div className="stars">
-        Rating:{[1, 2, 3, 4, 5].map((n) => <label key={n}><input type="radio" name="stars" value={n} />{n}★</label>)}
-      </div>
-      {p.origin === "auto" && <label className="row" style={{ fontWeight: 400 }}><input type="checkbox" name="redo" /> Ask for a redo</label>}
-      <Submit className="primary">Submit</Submit>
+      <details>
+        <summary className="small" style={{ cursor: "pointer" }}>Add a star rating or a note (a note is needed for 👎)</summary>
+        <div className="stack" style={{ marginTop: 10 }}>
+          <div className="pills">{[1, 2, 3, 4, 5].map((n) => <label key={n}><input type="radio" name="stars" value={n} />{"★".repeat(n)}</label>)}</div>
+          <textarea name="reason" placeholder="What was wrong with it, or what did you like?" aria-label="Note" />
+          {p.origin === "auto" && <label className="row" style={{ fontWeight: 400 }}><input type="checkbox" name="redo" /> Make a new one instead</label>}
+        </div>
+      </details>
+      <div><Submit className="primary">Send</Submit></div>
     </Form>
   );
   const feedbackCard = feedback && (
     <div className="card small">
-      <strong>Your rating</strong>
+      <strong>What you said</strong>
       <p>{feedback.thumb === "up" ? "👍 Thumbs up" : "👎 Thumbs down"}{feedback.stars ? ` · ${"★".repeat(feedback.stars)}${"☆".repeat(5 - feedback.stars)}` : ""}</p>
       {feedback.reason && <p className="muted">{feedback.reason}</p>}
     </div>
@@ -180,13 +177,13 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     <>
       {qaChecks.length > 0 && (
         <details className="card small">
-          <summary>Visual check by scene</summary>
+          <summary>Rample’s check of each scene</summary>
           <ul>{qaChecks.map((c, i) => <li key={i}>Scene {scenes.find((x) => x.id === c.scene_id)?.scene_order ?? "?"}: {c.verdict}, fidelity {c.fidelity}/5{c.issues.length ? ` (${c.issues.join(", ").replace(/_/g, " ")})` : ""}. {c.notes}</li>)}</ul>
         </details>
       )}
       {checks.length > 0 && (
         <details className="card small">
-          <summary>Checks</summary>
+          <summary>Every check before posting</summary>
           <ul>{checks.map((c, i) => <li key={i}>{c.passed ? "✓" : "✗"} {c.check_name.replace(/_/g, " ")}: {c.detail}</li>)}</ul>
         </details>
       )}
@@ -199,12 +196,12 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
   const briefSummary = brief && (
     <details className="card">
-      <summary><strong>Brief</strong></summary>
+      <summary><strong>The plan in short</strong></summary>
       <dl className="small">
         <dt><strong>Goal</strong></dt><dd>{brief.goal}</dd>
         <dt><strong>Offer</strong></dt><dd>{brief.offer ?? "None"}</dd>
         <dt><strong>Audience · tone</strong></dt><dd>{brief.audience} · {brief.tone}</dd>
-        <dt><strong>Hook idea</strong></dt><dd>{brief.hook_idea}</dd>
+        <dt><strong>How it opens</strong></dt><dd>{brief.hook_idea}</dd>
         <dt><strong>Call to action</strong></dt><dd>{brief.call_to_action}</dd>
       </dl>
     </details>
@@ -217,8 +214,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     body = (
       <div className="split">
         <div className="card">
-          <div className="card-head"><h3>Brief</h3><span className="badge accent">Step 1 of 2 · then the storyboard</span></div>
-          {!brief && !p.failure_reason && <p className="muted">Rample is writing the brief for this video. This page updates by itself; you can keep using the app meanwhile.</p>}
+          <div className="card-head"><h3>The plan in short</h3><span className="badge accent">Step 1 of 2</span></div>
+          {!brief && !p.failure_reason && <p className="muted">Rample is writing a short plan for this video. This page updates by itself, and you can keep using the app meanwhile.</p>}
           {brief && (
             <>
               {p.brief_warnings.length > 0 && <div className="alert warn">{p.brief_warnings.map((w) => <div key={w}>{w}</div>)}</div>}
@@ -237,24 +234,24 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   <div><label htmlFor="offer">Offer (leave blank if none)</label><input id="offer" name="offer" type="text" defaultValue={brief.offer ?? ""} /></div>
                   <div><label htmlFor="audience">Audience</label><input id="audience" name="audience" type="text" defaultValue={brief.audience} /></div>
                   <div><label htmlFor="tone">Tone</label><input id="tone" name="tone" type="text" defaultValue={brief.tone} /></div>
-                  <div><label htmlFor="hook_idea">Hook idea</label><input id="hook_idea" name="hook_idea" type="text" defaultValue={brief.hook_idea} /></div>
+                  <div><label htmlFor="hook_idea">How it opens</label><input id="hook_idea" name="hook_idea" type="text" defaultValue={brief.hook_idea} /></div>
                   <div><label htmlFor="call_to_action">Call to action</label><input id="call_to_action" name="call_to_action" type="text" defaultValue={brief.call_to_action} /></div>
-                  <div><label htmlFor="target_length_s">Target length (10 to 15 s)</label><input id="target_length_s" name="target_length_s" type="number" min={10} max={15} defaultValue={brief.target_length_s} /></div>
-                  <div><label htmlFor="must">Must-include facts (one per line)</label><textarea id="must" name="must_include_facts" defaultValue={brief.must_include_facts.join("\n")} /></div>
+                  <div><label htmlFor="target_length_s">Length in seconds (10 to 15)</label><input id="target_length_s" name="target_length_s" type="number" min={10} max={15} defaultValue={brief.target_length_s} /></div>
+                  <div><label htmlFor="must">Facts it must say (one per line)</label><textarea id="must" name="must_include_facts" defaultValue={brief.must_include_facts.join("\n")} /></div>
                 </div>
-                <div className="row"><Submit>Save brief</Submit></div>
+                <div className="row"><Submit>Save</Submit></div>
               </Form>
             </>
           )}
         </div>
         <div>
           <div className="card stack">
-            <h3>Next: the storyboard</h3>
-            <p className="small muted">Rample turns the brief into shots with a voiceover. You review each shot in Manual mode; nothing is rendered until you approve.</p>
+            <h3>Next: the scenes</h3>
+            <p className="small muted">Rample turns this into scenes with a voiceover. You check each one; nothing is made until you approve.</p>
             {brief && (
               <Form action="generateStoryboardAction">
                 <input type="hidden" name="project_id" value={id} />
-                <Submit className="primary block"><Icon name="sparkle" size="sm" /> Draft storyboard</Submit>
+                <Submit className="primary block"><Icon name="sparkle" size="sm" /> Write the scenes</Submit>
               </Form>
             )}
           </div>
@@ -273,8 +270,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             <Form action="approvePlanAction" className="banner warn">
               <input type="hidden" name="project_id" value={id} />
               <span className="banner-icon"><Icon name="warning" /></span>
-              <div><strong>This automatic video is waiting for you.</strong><p>Check the shots below; approving starts rendering. The plan expires 3 days after it was made.</p></div>
-              <Submit className="primary" confirm="Approve this plan and start rendering?">Approve the plan</Submit>
+              <div><strong>This auto-posting video is waiting for you.</strong><p>Check the scenes below; approving starts making the video. The plan expires 3 days after it was made.</p></div>
+              <Submit className="primary" confirm="Approve this plan and start making the video?">Approve the plan</Submit>
             </Form>
           ) : notLatest ? (
             <div className="banner warn">
@@ -284,12 +281,12 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           ) : editable ? (
             <div className="banner blue">
               <span className="banner-icon"><Icon name="pencil" /></span>
-              <div><strong>You’re editing manually</strong><p>Select a shot to edit it, or describe a change to the whole video. Approve when you’re ready and we render it.</p></div>
+              <div><strong>Check the plan</strong><p>Open a scene to change it, or describe a change to the whole video below. Approve when you’re happy and Rample makes it.</p></div>
             </div>
           ) : (
             <div className="banner">
               <span className="banner-icon"><Icon name="info" /></span>
-              <div><strong>Storyboard · version {shown.version}</strong><p>{latest && !canEdit(latest).ok ? "Editing is locked while this version renders or is in review." : "This storyboard is read-only."}</p></div>
+              <div><strong>Plan · version {shown.version}</strong><p>{latest && !canEdit(latest).ok ? "Changes are locked while this version is being made or checked." : "This plan can no longer be changed."}</p></div>
             </div>
           )}
           {shown.validation_warnings.length > 0 && <div className="alert warn">{shown.validation_warnings.map((w) => <div key={w}>{w}</div>)}</div>}
@@ -302,7 +299,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               return (
                 <div key={s.id} className={s.route_flag ? "shot attention" : "shot"}>
                   <div className="shot-head">
-                    <strong>Shot {s.scene_order} <span className="dur">({Number(s.duration_s)}s)</span></strong>
+                    <strong>Scene {s.scene_order} <span className="dur">({Number(s.duration_s)}s)</span></strong>
                     {s.route_flag ? <span className="badge warn" title={s.route_flag.replace(/_/g, " ")}><Icon name="warning" size="sm" /> Needs review</span>
                       : sceneJobs.length > 0 ? <span className={badgeClass(s.render_status)}>{s.render_status.replace(/_/g, " ")}</span>
                       : <span className="badge accent">{ROLE_LABEL[s.role] ?? s.role}</span>}
@@ -318,7 +315,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   </div>
                   <div className="shot-desc">{short(s.subject_description || s.motion_prompt || s.on_screen_text || ROLE_LABEL[s.role], 90)}</div>
                   <Link href={`/projects/${id}/shots/${s.scene_order}${notLatest ? `?v=${shown.version}` : ""}`} className="btn outline block">
-                    <Icon name="pencil" size="sm" /> {editable ? `Edit shot ${s.scene_order}` : `View shot ${s.scene_order}`}
+                    <Icon name="pencil" size="sm" /> {editable ? `Change scene ${s.scene_order}` : `See scene ${s.scene_order}`}
                   </Link>
                 </div>
               );
@@ -326,12 +323,12 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           </div>
 
           <div className="card" style={{ marginTop: 18 }}>
-            <div className="card-head"><h3>Whole voiceover</h3><span className="small muted"><Icon name="pencil" size="sm" /> {editable ? "Edit per shot, or describe a change" : "Read-only"}</span></div>
+            <div className="card-head"><h3>Whole voiceover</h3><span className="small muted"><Icon name="pencil" size="sm" /> {editable ? "Change it per scene, or describe a change" : "Can’t be changed now"}</span></div>
             <div className="voice-box">{voiceText || <span className="muted">No voiceover lines.</span>}</div>
             {editable && (
               <Form action="reviseChatAction" style={{ marginTop: 14 }}>
                 <input type="hidden" name="project_id" value={id} />
-                <label htmlFor="instruction"><span className="pill-ai"><Icon name="sparkle" size="sm" /> Edit with AI</span></label>
+                <label htmlFor="instruction"><span className="pill-ai"><Icon name="sparkle" size="sm" /> Change it with AI</span></label>
                 <div className="input-send">
                   <input id="instruction" name="instruction" type="text" placeholder="e.g. make it shorter, open on the storefront, friendlier voiceover" required />
                   <Submit className="primary"><Icon name="send" size="sm" /> Revise</Submit>
@@ -342,28 +339,28 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
           <div className="info-strip">
             <Icon name="info" size="sm" />
-            {scenes.length} shots · {Number(shown.runtime_s)}s total · AI-animated · will post to Instagram Reels.
+            {scenes.length} scenes · {Number(shown.runtime_s)}s long · made with AI from your photos · for Instagram Reels.
             {shown.change_note && <span className="faint">· {shown.change_note}</span>}
           </div>
         </div>
 
         <aside>
           <div className="card">
-            <h3 className="panel-title">Before you post</h3>
+            <h3 className="panel-title">Happy with the plan?</h3>
             {approvable ? <ApproveGate projectId={id} version={shown.version} />
               : awaitingPlan ? <p className="small muted">Approve the plan on the left to start rendering.</p>
               : notLatest ? <p className="small muted">Only the latest version (v{latest!.version}) can be approved.</p>
-              : <p className="small muted">{latest && !canEdit(latest).ok ? "This version is rendering or in review." : fv?.file_path ? "This version has already been made into a video." : "Nothing to approve right now."}{fv?.file_path && <> <Link href={back}>Back to the video</Link></>}</p>}
+              : <p className="small muted">{latest && !canEdit(latest).ok ? "This version is being made or checked." : fv?.file_path ? "This version has already been made into a video." : "Nothing to approve right now."}{fv?.file_path && <> <Link href={back}>Back to the video</Link></>}</p>}
           </div>
           {versions.length > 0 && (
             <div className="card">
-              <h3 className="panel-title">Version history</h3>
+              <h3 className="panel-title">Earlier versions</h3>
               <div className="version-list">
                 {versions.map((v) => (
                   <Link key={v.id} href={v.id === latest?.id ? `${back}?view=shots` : `${back}?v=${v.version}`} className={v.id === shown.id ? "version-item current" : "version-item"}>
                     <div>
-                      <div>v{v.version} · {v.change_note || (v.source === "generated" ? "Generated automatically" : v.source)}</div>
-                      <div className="small">{v.state.replace(/_/g, " ")} · {fmtDate(v.created_at)}</div>
+                      <div>v{v.version} · {v.change_note || (v.source === "generated" ? "First draft" : v.source === "editor" ? "Your change" : v.source)}</div>
+                      <div className="small">{fmtDate(v.created_at)}</div>
                     </div>
                     {v.id === shown.id ? <span className="badge good">Viewing</span> : v.id === latest?.id ? <span className="badge">Latest</span> : null}
                   </Link>
@@ -388,23 +385,23 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     const emailOn = Boolean(b.notify_email) && (b.notify_prefs as Record<string, boolean> | undefined)?.posted !== false;
     type StepState = "done" | "active" | "waiting" | "failed";
     const steps: { title: string; sub: string; state: StepState }[] = [
-      { title: "Writing the script", sub: preparingAuto ? (brief ? "Drafting the shots and voiceover" : "Writing the brief from your prompt and photos") : "Based on your prompt and photos", state: preparingAuto ? "active" : "done" },
-      { title: "Generating shots", sub: total ? `${doneScenes} of ${total} shots created` : "Waiting for the storyboard", state: preparingAuto ? "waiting" : doneScenes === total && total > 0 ? "done" : stuck ? "failed" : "active" },
-      { title: "Checking the clips", sub: "Looking for visible problems before assembly", state: qaDone ? "done" : p.status === "qa" ? "active" : "waiting" },
-      { title: "Recording the voiceover and rendering the video", sub: "Matching narration to each shot, 1080×1920", state: assembled ? "done" : p.status === "assembling" ? "active" : "waiting" },
-      p.autopilot
-        ? { title: "Posting to platforms", sub: "Instagram Reels", state: "waiting" }
-        : { title: "Ready for you to post", sub: p.origin === "auto" ? "Follows your Automatic Mode setting" : "You approve and post it to Instagram Reels", state: "waiting" },
+      { title: "Writing the plan", sub: preparingAuto ? (brief ? "Choosing the scenes and the words" : "Reading your request and your photos") : "From your request and your photos", state: preparingAuto ? "active" : "done" },
+      { title: "Bringing your photos to life", sub: total ? `${doneScenes} of ${total} scenes done` : "Waiting for the plan", state: preparingAuto ? "waiting" : doneScenes === total && total > 0 ? "done" : stuck ? "failed" : "active" },
+      { title: "Checking each scene", sub: "Looking for anything that looks wrong", state: qaDone ? "done" : p.status === "qa" ? "active" : "waiting" },
+      { title: "Adding the voice, music and words", sub: "Putting the finished video together", state: assembled ? "done" : p.status === "assembling" ? "active" : "waiting" },
+      p.autopilot && p.autopilot_post !== false
+        ? { title: "Posting to Instagram", sub: "Instagram Reels", state: "waiting" }
+        : { title: "Ready for you to watch", sub: p.origin === "auto" ? "Follows your auto-posting setting" : "You watch it and post it with one tap", state: "waiting" },
     ];
     const STATE_TEXT: Record<StepState, string> = { done: "Done", active: "In progress…", waiting: "Waiting", failed: "Needs attention" };
     body = (
       <div className="split">
         <div className="card">
-          <h2 style={{ margin: "0 0 4px", fontSize: 22 }}>Generating your video</h2>
-          <p className="muted small">This usually takes a few minutes. You can leave this page — we’ll notify you when it’s ready.</p>
+          <h2 style={{ margin: "0 0 4px", fontSize: 24 }}>Making your video</h2>
+          <p className="muted small">This usually takes a few minutes. You can leave this page; it shows up under My videos when it’s ready.</p>
           <div className="row spread" style={{ marginTop: 14 }}><span>Overall progress</span><strong style={{ color: "var(--accent)" }}>{pct}%</strong></div>
           <div className="progress"><span style={{ width: `${pct}%` }} /></div>
-          <div className="small muted"><Icon name="clock" size="sm" /> {stuck ? "Stopped: see the message above." : "Rendering continues on the server."}</div>
+          <div className="small muted"><Icon name="clock" size="sm" /> {stuck ? "Stopped: see the message above." : "It keeps going even if you close this page."}</div>
           <div className="steps">
             {steps.map((s) => (
               <div key={s.title} className={`step ${s.state}`}>
@@ -415,10 +412,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             ))}
           </div>
           {jobs.length > 0 && (
-            <details style={{ marginTop: 18 }} open={working}>
-              <summary>Shot-by-shot rendering</summary>
+            <details style={{ marginTop: 18 }}>
+              <summary>Details for each scene</summary>
               <table>
-                <thead><tr><th>Scene</th><th>Model</th><th>Attempt</th><th>Status</th><th>Time</th></tr></thead>
+                <thead><tr><th>Scene</th><th>Made with</th><th>Try</th><th>Status</th><th>Time</th></tr></thead>
                 <tbody>
                   {jobs.map((j, i) => {
                     const sc = scenes.find((s) => s.id === j.scene_id);
@@ -445,100 +442,100 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           <div className="card toggle-row" style={{ padding: "16px 20px" }}>
             <div>
               <strong>Email me when it’s done</strong>
-              <div className="small muted">{emailOn ? `Sent to ${b.notify_email}` : "Add an alert email on Marketing to get one"} · <Link href="/marketing#alerts">Change</Link></div>
+              <div className="small muted">{emailOn ? `Sent to ${b.notify_email}` : "Add your email to get one"} · <Link href="/marketing#alerts">Change</Link></div>
             </div>
             <span className={emailOn ? "switch on" : "switch"} role="img" aria-label={emailOn ? "On" : "Off"} />
           </div>
           <div className="row">
-            <Link href="/drafts" className="btn outline lg">Run in background</Link>
+            <Link href="/dashboard" className="btn outline lg">Back to Home</Link>
             {deleteForm("Cancel video", "danger lg")}
           </div>
-          {latest && <p className="small" style={{ marginTop: 14 }}><Link href={`${back}?view=shots`}>View the shots</Link></p>}
+          {latest && <p className="small" style={{ marginTop: 14 }}><Link href={`${back}?view=shots`}>See the scenes</Link></p>}
         </aside>
       </div>
     );
   }
 
   if (stage === "ready" && fv) {
+    const ctx = await editorContext(id, businessId).catch(() => null);
+    const pending = p.pending_edit as unknown as PendingEdit | null;
+    const lockedText = ctx?.locked ?? (changeable ? null : "This video can’t be changed right now.");
     body = (
-      <>
-        <div className="split narrow-side">
-          <div>
-            <div className="player">
-              <video src={signedUrl(fv.file_path, 3600) ?? undefined} poster={signedUrl(fv.poster_path, 3600) ?? undefined} controls playsInline preload="metadata" style={{ maxWidth: 420, margin: "0 auto", aspectRatio: "9 / 16" }} />
-              <div className="player-foot">
-                <strong>{p.title}</strong>
-                <span className="small muted">{runtime ? `${Math.round(runtime)}s` : ""} · 1080×1920 · {scenes.length} shots</span>
-              </div>
-              <div className="row small" style={{ marginTop: 10 }}>
-                <span className={badgeClass(fv.technical_check_status)}>technical check {fv.technical_check_status.replace(/_/g, " ")}</span>
-                <span className={badgeClass(fv.publish_state)}>{STATUS_LABEL[fv.publish_state]}</span>
-                {fv.review_status === "pending" && <span className="badge warn">Waiting in the Review tab</span>}
-              </div>
-            </div>
-            {videoAlerts}
-          </div>
-          <aside>
-            <h3 className="panel-title">What would you like to do?</h3>
-            <div className="choice">
-              <div className="choice-head"><span className="radio" /> Approve &amp; post</div>
-              {canPostManual ? (
-                <>
-                  <p>Looks good. We’ll post it to Instagram Reels with the AI-generated label.</p>
-                  <Form action="postManualAction" className="stack">
-                    <input type="hidden" name="final_video_id" value={fv.id} />
-                    <input type="hidden" name="back" value={back} />
-                    {fv.voice_status === "failed" && !fv.voice_confirmed_by && <label className="small"><input type="checkbox" name="confirm_no_voice" /> Post it without a voiceover</label>}
-                    <Submit className="primary block" confirm={fv.voice_status === "failed" ? "This video has no voiceover. Post it to Instagram anyway, with the AI-generated label?" : "Post this video to your Instagram account with the AI-generated label?"}>
-                      <Icon name="check" size="sm" /> Approve &amp; post
-                    </Submit>
-                  </Form>
-                </>
-              ) : approvalInChoice ? (
-                <>
-                  <p>This automatic video is waiting for your thumbs up before it posts.</p>
-                  {feedbackForm}
-                </>
-              ) : (
-                <p>{fv.publish_state === "approved" ? "Approved. It is queued to post on Instagram Reels." : p.origin === "auto" ? "This scheduled video follows your Automatic Mode setting." : "This video cannot be posted yet; see the messages on the left."}</p>
-              )}
-            </div>
-            <div className="choice">
-              <div className="choice-head"><span className="radio" /> Change something</div>
-              <p>Change the words, voiceover, text style or a single scene, or just ask Rample. Only what you change is redone.</p>
-              <Link href={`${back}/editor`} className="btn outline block"><Icon name="pencil" size="sm" /> Open the advanced editor</Link>
-            </div>
-            <div className="row" style={{ marginTop: 16 }}>
-              {downloadForm}
-              <Link href={`${back}?view=results`} className="btn ghost">Results</Link>
-            </div>
-          </aside>
+      <div className="ready">
+        <div>
+          <video src={signedUrl(fv.file_path, 3600) ?? undefined} poster={signedUrl(fv.poster_path, 3600) ?? undefined} controls playsInline preload="metadata" />
+          <p className="small muted" style={{ textAlign: "center", margin: "10px 0 0" }}>{runtime ? `${Math.round(runtime)} seconds` : ""} · {scenes.length} scenes{fv.review_status === "pending" ? " · being checked by the Rample team" : ""}</p>
         </div>
-
-        <h2>Finishing touches</h2>
-        <div className="two">
-          <div>
-            {fv.publish_state !== "posted" && technicalOk ? (
-              <Form action="captionAction" className="card stack">
+        <div>
+          {videoAlerts}
+          <section className="card stack">
+            {canPostManual ? (
+              <Form action="postManualAction" className="stack">
                 <input type="hidden" name="final_video_id" value={fv.id} />
                 <input type="hidden" name="back" value={back} />
-                <label htmlFor="caption">Caption</label>
-                <textarea id="caption" name="caption" defaultValue={fv.caption} maxLength={2200} />
-                <label htmlFor="hashtags">Hashtags</label>
-                <input id="hashtags" name="hashtags" type="text" defaultValue={fv.hashtags.join(" ")} />
-                <Submit>Save caption</Submit>
+                {fv.voice_status === "failed" && !fv.voice_confirmed_by && <label className="small"><input type="checkbox" name="confirm_no_voice" /> Post it without a voiceover</label>}
+                <Submit className="primary xl block" confirm={fv.voice_status === "failed" ? "This video has no voiceover. Post it to Instagram anyway, with the AI-generated label?" : "Post this video to your Instagram now, with the AI-generated label?"}>
+                  <Icon name="check" size="sm" /> Post to Instagram
+                </Submit>
+                <p className="small muted" style={{ textAlign: "center", margin: 0 }}>Posts to Instagram Reels with the AI-generated label.</p>
               </Form>
+            ) : approvalInChoice ? (
+              <p style={{ margin: 0 }}>This auto-posting video is waiting for your OK. Answer below to post it or not.</p>
             ) : (
-              <div className="card small"><strong>Caption</strong><p>{fv.caption}</p><p className="muted">{fv.hashtags.join(" ")}</p></div>
+              <p style={{ margin: 0 }}>{fv.publish_state === "approved" ? "Approved. It will post to Instagram Reels shortly." : p.origin === "auto" ? "This auto-posting video follows your auto-posting setting." : "This video can’t be posted yet; see the message above."}</p>
             )}
-          </div>
-          <div>
-            {!approvalInChoice && feedbackForm}
-            {feedbackCard}
-            {checksDetails}
-          </div>
+            <div className="row" style={{ justifyContent: "center" }}>{downloadForm}</div>
+          </section>
+          {approvalInChoice && feedbackForm}
+
+          {lockedText ? (
+            <div className="card"><h3>Want to change something?</h3><p className="muted" style={{ margin: 0 }}>{lockedText}</p></div>
+          ) : (
+            <AskRample simple projectId={id} pending={pending} off={false} back={back} />
+          )}
+          <p className="small" style={{ margin: "-4px 0 18px" }}>
+            Want full control? The <Link href={`${back}/editor`}>Advanced editor</Link> lets you change every scene, the voiceover line by line and the text style, or redo or replace one scene.
+          </p>
+
+          <section className="card">
+            {fv.publish_state !== "posted" && technicalOk ? (
+              <>
+                <div className="row spread"><h3 style={{ margin: 0 }}>Instagram caption</h3></div>
+                <p style={{ margin: "8px 0 0" }}>{fv.caption} <span className="muted">{fv.hashtags.join(" ")}</span></p>
+                <details style={{ marginTop: 10 }}>
+                  <summary className="small" style={{ cursor: "pointer" }}>Change the caption</summary>
+                  <Form action="captionAction" className="stack" style={{ marginTop: 10 }}>
+                    <input type="hidden" name="final_video_id" value={fv.id} />
+                    <input type="hidden" name="back" value={back} />
+                    <label htmlFor="caption">Caption</label>
+                    <textarea id="caption" name="caption" defaultValue={fv.caption} maxLength={2200} />
+                    <label htmlFor="hashtags">Hashtags</label>
+                    <input id="hashtags" name="hashtags" type="text" defaultValue={fv.hashtags.join(" ")} />
+                    <div><Submit>Save caption</Submit></div>
+                  </Form>
+                </details>
+              </>
+            ) : (
+              <><h3>Instagram caption</h3><p style={{ margin: 0 }}>{fv.caption} <span className="muted">{fv.hashtags.join(" ")}</span></p></>
+            )}
+          </section>
+
+          {!approvalInChoice && feedbackForm}
+          {feedbackCard}
+
+          <details className="more">
+            <summary>More options <span className="muted">Scenes, checks, results, delete</span></summary>
+            <div className="more-body stack">
+              <div className="row">
+                <Link href={`${back}?view=shots`} className="btn">See every scene and earlier versions</Link>
+                <Link href={`${back}?view=results`} className="btn">Results</Link>
+              </div>
+              {checksDetails}
+              {deleteForm("Delete this video", "danger")}
+            </div>
+          </details>
         </div>
-      </>
+      </div>
     );
   }
 
@@ -551,7 +548,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           {failed ? (
             <div className="banner warn">
               <span className="banner-icon"><Icon name="warning" /></span>
-              <div><strong>Posted to 0 of 1 platforms</strong><p>Instagram Reels needs your attention.</p></div>
+              <div><strong>It didn’t post</strong><p>Instagram did not accept the video. Reconnect or try again below.</p></div>
             </div>
           ) : (
             <div className="banner blue">
@@ -609,13 +606,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
             <div><strong>Not posted yet</strong><p>{publishJob ? `Instagram Reels: ${JOB_LABEL[publishJob.status] ?? publishJob.status}.` : "This video has not been sent to Instagram Reels."} <Link href={back}>Back to the video</Link></p></div>
           </div>
         )}
-        <div className="stats">
-          <div className="stat"><div className="k">Platforms live</div><div className="v">{live ? 1 : 0}</div></div>
-          <div className="stat"><div className="k">Length</div><div className="v">{runtime ? clock(runtime) : "—"}</div></div>
-          <div className="stat"><div className="k">Shots</div><div className="v">{scenes.length}</div></div>
-          <div className="stat" title={`Video renders ${fmtUsd(cost.video)} + Rample ${fmtUsd(cost.claude)} + voice ${fmtUsd(cost.voice)}`}><div className="k">API cost</div><div className="v">{fmtUsd(cost.total)}</div></div>
-          <div className="stat"><div className="k">Your rating</div><div className="v">{feedback ? (feedback.stars ? `${feedback.stars}★` : feedback.thumb === "up" ? "👍" : "👎") : "—"}</div></div>
-        </div>
+
         <div className="split wide-side">
           <div className="card">
             <div className="video-card">
@@ -631,9 +622,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                 <div className="kv">
                   <div><span className="k">Published</span><span className="v">{publishedAt ? fmtDate(publishedAt) : "—"}</span></div>
                   <div><span className="k">Length</span><span className="v">{runtime ? clock(runtime) : "—"}</span></div>
-                  <div><span className="k">Quality</span><span className="v">1080×1920</span></div>
-                  <div><span className="k">Mode</span><span className="v">{modeLabel}</span></div>
-                  <div><span className="k">Platforms</span><span className="v">{live ? 1 : 0}</span></div>
+                  <div><span className="k">How</span><span className="v">{modeLabel}</span></div>
                 </div>
                 <div className="row">
                   {publishJob?.permalink && <a href={publishJob.permalink} target="_blank" rel="noreferrer" className="btn outline sm"><Icon name="external" size="sm" /> View post</a>}
@@ -650,7 +639,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         </div>
 
         <div className="card">
-          <div className="card-head"><h3>Performance by platform</h3></div>
+          <div className="card-head"><h3>Where it’s posted</h3></div>
           <table>
             <thead><tr><th>Platform</th><th>Status</th><th>Published</th><th>Post</th></tr></thead>
             <tbody>
@@ -662,33 +651,37 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               </tr>
             </tbody>
           </table>
-          <p className="small muted" style={{ marginTop: 12 }}>Views, likes and comments are not synced from Instagram yet; open the post to see them.</p>
+          <p className="small muted" style={{ marginTop: 12 }}>To see views, likes and comments, open the post on Instagram.</p>
         </div>
 
         <div className="two">
           <div>{feedbackForm}{feedbackCard}</div>
-          <div>{videoAlerts}{checksDetails}</div>
+          <div>{videoAlerts}</div>
         </div>
+        <details className="more">
+          <summary>More options <span className="muted">Scenes, checks, delete</span></summary>
+          <div className="more-body stack">
+            <div className="row"><Link href={`${back}?view=shots`} className="btn">See every scene and earlier versions</Link></div>
+            {checksDetails}
+            {deleteForm("Delete this video", "danger")}
+          </div>
+        </details>
       </>
     );
   }
 
   return (
     <Page
-      section="studio"
-      active={isPosted ? "posted" : "draft"}
-      crumbs={["Content Studio", { label: isPosted ? "Posted" : "Draft", href: isPosted ? "/posted" : "/drafts" }, p.title]}
+      back={{ label: "My videos", href: "/drafts" }}
       title={TITLES[stage]}
       actions={actions}
     >
       <AutoRefresh active={working || preparing || (stage === "posting" && publishJob?.status !== "failed")} />
       <Flash searchParams={sp} />
-      <div className="row small" style={{ marginBottom: 14 }}>
-        <strong>{p.title}</strong>
-        <span className={badgeClass(p.status)}>{STATUS_LABEL[p.status] ?? p.status}</span>
-        <span className="badge">{modeLabel}</span>
-        {p.original_prompt && stage !== "generating" && <span className="muted">“{p.original_prompt}”</span>}
-      </div>
+      <p className="page-intro" style={{ marginTop: -8 }}>
+        <strong style={{ color: "var(--text)" }}>{p.title}</strong>
+        {p.original_prompt && p.original_prompt !== p.title && stage !== "generating" && <span> · you asked for “{p.original_prompt}”</span>}
+      </p>
       {why && <p className="small"><strong>Why this idea:</strong> {why}.</p>}
       {p.failure_reason && <div className="alert error">{p.failure_reason}</div>}
       {(prepFailed || prepStalled) && (
@@ -708,10 +701,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       )}
       {p.status === "needs_review" && (
         <div className="alert error" role="alert">
-          <strong>This video has a problem and is stopped.</strong> <a href="/staff/review">Open the Review tab</a> to see what went wrong and fix it.
+          <strong>This video has a problem and is stopped.</strong> <a href="/staff/review">See what went wrong</a> and fix it.
         </div>
       )}
-      {p.status === "qa" && stage !== "generating" && <div className="alert ok">Every clip is rendered. Rample is checking them for visible problems before assembling the video.</div>}
+      {p.status === "qa" && stage !== "generating" && <div className="alert ok">Every scene is made. Rample is checking them before putting the video together.</div>}
       {body}
     </Page>
   );

@@ -38,6 +38,8 @@ export interface Project {
   updated_at: Date;
   /** "Create & post automatically" from the Create page; false for every other project. */
   autopilot?: boolean;
+  /** With autopilot: false means "Let me watch it first" (made without stopping, posted by the owner). */
+  autopilot_post?: boolean;
   /** Voiceover mode for this video; null follows the business default. */
   voice_mode: VoiceMode | null;
   /** Text style chosen for this video (restyle or advanced editor); null follows the business style. */

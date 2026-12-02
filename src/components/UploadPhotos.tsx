@@ -68,14 +68,15 @@ export function UploadPhotos({ minShortSide }: { minShortSide: number }) {
 
   return (
     <form onSubmit={onSubmit} className="card stack">
-      <h3>Add photos</h3>
+      <h3 style={{ margin: 0 }}>Add photos</h3>
+      <p className="small muted" style={{ margin: 0 }}>Hold your phone upright (tall), with the lights on. You can pick up to 20 photos at once.</p>
       <input type="file" name="photos" accept="image/jpeg,image/png,image/webp,image/heic" multiple required disabled={busy} />
       <label className="row"><input type="checkbox" name="rights" required disabled={busy} /> I have the right to use these photos for marketing.</label>
       <label className="row"><input type="checkbox" name="customer_face" disabled={busy} /> These photos show a customer&apos;s face.</label>
       <label className="row"><input type="checkbox" name="consent" disabled={busy} /> The customer shown has consented to marketing use.</label>
-      <p className="small muted">Photos showing a customer&apos;s face are never used in a video unless consent is marked. Low-resolution photos (short side under {minShortSide}px) are kept out of videos.</p>
+      <p className="small muted">Photos showing a customer&apos;s face are never used in a video unless consent is marked. Photos that are too small (under {minShortSide} pixels on the short side) are kept out of videos.</p>
       {status && <p className="small" role="status">{status}</p>}
-      <button type="submit" className="primary" disabled={busy} data-loading={busy ? "" : undefined}>{busy ? "Working…" : "Upload and tag"}</button>
+      <div><button type="submit" className="primary lg" disabled={busy} data-loading={busy ? "" : undefined}>{busy ? "Uploading…" : "Upload photos"}</button></div>
     </form>
   );
 }

@@ -5,6 +5,7 @@ import { Form } from "@/components/Form";
 import { Icon } from "@/components/Icon";
 import { Page } from "@/components/Page";
 import { Submit } from "@/components/Submit";
+import { AskRample } from "@/components/AskRample";
 import { COLORS, POSITIONS, PRESETS, SIZES } from "@/lib/core/caption-style";
 import { photoEligibility } from "@/lib/core/automation-rules";
 import { LIMITS } from "@/lib/core/vocab";
@@ -45,9 +46,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
 
   return (
     <Page
-      section="studio"
-      active="draft"
-      crumbs={["Content Studio", { label: "Draft", href: "/drafts" }, { label: p.title, href: back }, "Advanced editor"]}
+      back={{ label: p.title, href: back }}
       title="Advanced editor"
       actions={<Link href={back} className="btn outline">Back to the video</Link>}
     >
@@ -63,57 +62,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
       <div className="split narrow-side">
         <div>
           {/* Ask Rample */}
-          <section className="card stack" id="ask">
-            <div className="card-head"><h3>Ask Rample</h3><span className="pill-ai"><Icon name="sparkle" size="sm" /> AI</span></div>
-            {pending ? (
-              <div className="stack">
-                <div className="small muted">You asked: “{pending.instruction}”</div>
-                <p style={{ margin: 0 }}><strong>{pending.plan.summary}</strong></p>
-                {pending.plan.cannot_do && <div className="alert warn small">{pending.plan.cannot_do}</div>}
-                <ul className="small plan-list">
-                  {pending.plan.voice_mode && <li>Voiceover: {pending.plan.voice_mode === "continuous" ? "one voiceover across the whole video" : "a separate line for each scene"}</li>}
-                  {pending.plan.text_style && <li>Text style: {Object.entries(pending.plan.text_style).filter(([, v]) => v).map(([k, v]) => `${label(k)} ${label(String(v))}`).join(", ")}</li>}
-                  {pending.plan.caption !== null && <li>New post caption: “{pending.plan.caption}”</li>}
-                  {pending.plan.hashtags !== null && <li>Hashtags: {pending.plan.hashtags.join(" ")}</li>}
-                  {pending.plan.scenes.map((c) => (
-                    <li key={c.scene_order}>
-                      Scene {c.scene_order}:{" "}
-                      {[
-                        c.voiceover !== null && `says “${c.voiceover}”`,
-                        c.on_screen_text !== null && `shows “${c.on_screen_text}”`,
-                        c.duration_s !== null && `lasts ${c.duration_s}s`,
-                        c.new_description !== null && `new scene: ${c.new_description}`,
-                        c.background_asset_id !== null && `uses a different photo`,
-                        c.redo && "a fresh take",
-                      ].filter(Boolean).join("; ")}
-                    </li>
-                  ))}
-                </ul>
-                <div className="small">
-                  {pending.rerender.length
-                    ? <>Re-animates {pending.rerender.map((r) => `scene ${r.scene_order} (about ${usd(r.cost)})`).join(", ")}. Every other scene is reused.</>
-                    : <>No scene is re-animated: no video credits.</>}
-                </div>
-                <div className="row">
-                  <Form action="editorApplyPlanAction">
-                    <input type="hidden" name="project_id" value={id} />
-                    <Submit className="primary" confirm={pending.rerender.length ? `Apply this change? It re-animates ${pending.rerender.length} scene(s), about ${usd(pending.rerender.reduce((t, r) => t + r.cost, 0))}.` : undefined}>Apply</Submit>
-                  </Form>
-                  <Form action="editorDiscardPlanAction">
-                    <input type="hidden" name="project_id" value={id} />
-                    <Submit className="ghost">Discard</Submit>
-                  </Form>
-                </div>
-              </div>
-            ) : (
-              <Form action="editorAskAction" className="stack">
-                <input type="hidden" name="project_id" value={id} />
-                <label htmlFor="instruction" className="small muted">Describe any change, for example “make the text bigger”, “say Book today in the last scene” or “redo scene 2 with a slower camera”. Rample shows you the plan and its cost first.</label>
-                <textarea id="instruction" name="instruction" maxLength={600} required disabled={off} placeholder="What should change?" />
-                <div className="row"><Submit className="primary"><Icon name="send" size="sm" /> Plan the change</Submit></div>
-              </Form>
-            )}
-          </section>
+          <AskRample projectId={id} pending={pending} off={off} back={`${back}/editor`} />
 
           {/* Voiceover */}
           <Form action="editorSaveAction" className="card stack" id="voiceover">

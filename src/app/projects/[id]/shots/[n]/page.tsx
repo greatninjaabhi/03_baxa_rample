@@ -35,8 +35,8 @@ export default async function EditShot({ params, searchParams }: { params: Promi
   const manual = `/projects/${id}?view=shots`;
   if (!shown || !s) {
     return (
-      <Page section="studio" active="draft" crumbs={["Content Studio", { label: "Draft", href: "/drafts" }, { label: p.title, href: `/projects/${id}` }]} title="Shot not found">
-        <div className="empty"><p>This version has no shot {n}.</p><Link href={manual} className="btn outline">Back to Manual mode</Link></div>
+      <Page section="studio" active="draft" crumbs={["Content Studio", { label: "Draft", href: "/drafts" }, { label: p.title, href: `/projects/${id}` }]} title="Scene not found">
+        <div className="empty"><p>This version has no scene {n}.</p><Link href={manual} className="btn outline">Back to the plan</Link></div>
       </Page>
     );
   }
@@ -66,7 +66,7 @@ export default async function EditShot({ params, searchParams }: { params: Promi
       section="studio"
       active="draft"
       crumbs={["Content Studio", { label: "Draft", href: "/drafts" }, { label: p.title, href: manual }]}
-      title={<>Edit Shot {order} · {desc.length > 40 ? `${desc.slice(0, 39)}…` : desc}</>}
+      title={<>Scene {order} ·{desc.length > 40 ? `${desc.slice(0, 39)}…` : desc}</>}
       actions={
         <>
           <Link href={manual} className="btn outline">{editable ? "Discard" : "Back"}</Link>
@@ -78,7 +78,7 @@ export default async function EditShot({ params, searchParams }: { params: Promi
       {!editable && (
         <div className="alert info">
           {latest && shown.id !== latest.id ? <>You are viewing version {shown.version}. Only the latest version (v{latest.version}) can be edited. <Link href={`/projects/${id}/shots/${order}`}>Edit the latest</Link></>
-            : p.origin === "auto" ? "Scheduled (Automatic Mode) videos are not edited shot by shot."
+            : p.origin === "auto" ? "Auto-posting videos are not changed scene by scene here. Use the Advanced editor once the video is made."
             : `${canEdit(latest).reason ?? "This version cannot be edited."} Open it from Draft once it has finished to make a new version.`}
         </div>
       )}
@@ -103,7 +103,7 @@ export default async function EditShot({ params, searchParams }: { params: Promi
               <span className="tag">{s.treatment === "end_card" ? "End card" : ROLE_LABEL[s.role]}</span>
               {s.on_screen_text && <div className="overlay-text">{s.on_screen_text}</div>}
             </div>
-            <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}><Icon name="info" size="sm" /> {clip ? "This is the rendered clip. Text changes show up after you approve and render the new version." : "Your photo with the text mocked up. The shot is animated by an AI video model after you approve."}</p>
+            <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}><Icon name="info" size="sm" /> {clip ? "This is the finished scene. Text changes show up after you approve the new version." : "Your photo with the text mocked up. The scene is brought to life with AI video after you approve."}</p>
           </div>
 
           <div className="card">
@@ -122,18 +122,18 @@ export default async function EditShot({ params, searchParams }: { params: Promi
           </div>
 
           <div className="card">
-            <div className="card-head"><h3>Shot {order} voiceover</h3><span className="pill-ai"><Icon name="pencil" size="sm" /> Text</span></div>
+            <div className="card-head"><h3>Scene {order} voiceover</h3><span className="pill-ai"><Icon name="pencil" size="sm" /> Text</span></div>
             <p className="small muted">Edit the words below. The audio is generated from this text when the video is made.</p>
-            <textarea form="shot-form" name="voiceover" defaultValue={s.voiceover} disabled={dis} aria-label={`Shot ${order} voiceover`} />
+            <textarea form="shot-form" name="voiceover" defaultValue={s.voiceover} disabled={dis} aria-label={`Scene ${order} voiceover`} />
             <div className="hint">{words} words · about {Math.max(1, Math.round(words / 2.5))}s when spoken · shot is {Number(s.duration_s)}s</div>
           </div>
         </div>
 
         <div>
           <div className="card">
-            <div className="card-head"><h3>Shot description</h3><span className="pill-ai"><Icon name="pencil" size="sm" /> Text</span></div>
-            <p className="small muted">This is the text we use to generate the shot. Edit the wording, then press Done editing.</p>
-            <textarea form="shot-form" name="motion_prompt" defaultValue={s.motion_prompt} maxLength={600} disabled={dis} aria-label="Shot description" style={{ borderColor: editable ? "var(--accent)" : undefined }} />
+            <div className="card-head"><h3>What the scene shows</h3><span className="pill-ai"><Icon name="pencil" size="sm" /> Text</span></div>
+            <p className="small muted">Rample uses this description to make the scene. Change the wording, then press Done editing.</p>
+            <textarea form="shot-form" name="motion_prompt" defaultValue={s.motion_prompt} maxLength={600} disabled={dis} aria-label="What the scene shows" style={{ borderColor: editable ? "var(--accent)" : undefined }} />
             <div className="hint">{s.motion_prompt.length} / 600</div>
 
             {editable && (
@@ -154,7 +154,7 @@ export default async function EditShot({ params, searchParams }: { params: Promi
           </div>
 
           <div className="card">
-            <h3 className="panel-title">Shot details</h3>
+            <h3 className="panel-title">Scene details</h3>
             <div className="field">
               <label htmlFor="on_screen_text">On-screen text (90 max)</label>
               <input id="on_screen_text" form="shot-form" type="text" name="on_screen_text" maxLength={90} defaultValue={s.on_screen_text} disabled={dis} />

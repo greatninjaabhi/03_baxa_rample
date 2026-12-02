@@ -1,122 +1,137 @@
 import Link from "next/link";
-import { CreateForm } from "@/components/CreateForm";
 import { Flash } from "@/components/Flash";
 import { Icon } from "@/components/Icon";
 import { Page } from "@/components/Page";
-import { Submit } from "@/components/Submit";
-import { photoEligibility } from "@/lib/core/automation-rules";
 import { requireUser } from "@/lib/server/auth";
-import { config } from "@/lib/server/config";
-import { q } from "@/lib/server/db";
-import type { ConceptRow } from "@/lib/server/pipeline/concepts";
-import { getAssets, getLibraryStatus, getPromotions, liveConnection } from "@/lib/server/repo";
+import { getBusiness, getLibraryStatus } from "@/lib/server/repo";
+import { weekStatus } from "@/lib/server/pipeline/status";
+import { needsYou, NEEDS_YOU_TEXT, studioProjects, studioVideos } from "@/lib/server/studio";
 import { fmtDate, notifications, thumbUrl } from "@/lib/server/views";
-import { Form } from "@/components/Form";
 
-// "Create & post automatically" writes the brief and storyboard in the request.
-export const maxDuration = 300;
+const MAKING = ["brief", "storyboard", "rendering", "qa", "assembling"];
 
-/** Content Studio · Create (Figma "1 · Create"). */
-export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+/** Home: what needs the owner, a way to make a video, and this week's auto-posting. */
+export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { businessId } = await requireUser();
-  const [lib, notes, assets, promos, conn] = await Promise.all([
-    getLibraryStatus(businessId),
-    notifications(businessId),
-    getAssets(businessId),
-    getPromotions(businessId),
-    liveConnection(businessId),
+  const [b, lib, waiting, videos, projects, week, notes] = await Promise.all([
+    getBusiness(businessId), getLibraryStatus(businessId), needsYou(businessId), studioVideos(businessId), studioProjects(businessId), weekStatus(businessId), notifications(businessId, 6),
   ]);
-  const latestBatch = await q<ConceptRow>(
-    `SELECT * FROM concepts WHERE business_id = $1 AND source = 'suggest' AND batch_id = (
-       SELECT batch_id FROM concepts WHERE business_id = $1 AND source = 'suggest' ORDER BY created_at DESC LIMIT 1) ORDER BY created_at`,
-    [businessId],
-  );
-  const assetMap = new Map(assets.map((a) => [a.id, a]));
-  const describeFact = (f: string) => {
-    const [kind, ...rest] = f.split(":");
-    const v = rest.join(":");
-    if (kind === "promotion") return `your promotion "${promos.find((p) => p.id === v)?.offer_text ?? v}"`;
-    if (kind === "service") return `your ${v} service`;
-    if (kind === "profile") return `your ${v.replace(/_/g, " ")}`;
-    return f;
-  };
-  const photos = assets.filter((a) => photoEligibility(a).eligible).slice(0, 3).map((a) => thumbUrl(a.thumb_path));
-  const instagram = conn?.status === "connected"
-    ? { connected: true, label: `@${conn.username}` }
-    : config.socialMode === "mock"
-      ? { connected: true, label: "demo connection" }
-      : { connected: false, label: conn ? "needs reconnect" : "connect it on Marketing" };
+  const withVideo = new Set(videos.map((v) => v.project_id));
+  const making = projects.filter((p) => !withVideo.has(p.id) && MAKING.includes(p.status) && !waiting.some((w) => w.projectId === p.id));
+  const waitingIds = new Set(waiting.map((w) => w.projectId));
+  const recent = videos.slice(0, 5);
+  const autoOn = b.automatic_mode_setting !== "off";
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
   return (
-    <Page section="studio" active="create" crumbs={["Content Studio", "Marketing"]} title="Create">
-      <Flash searchParams={await searchParams} />
-      {!lib.meetsMinimum && (
-        <div className="alert warn">Add more photos before making videos: {lib.eligibleCount} of 6 usable photos, {lib.areaCount} of 4 areas. <Link href="/onboarding">Open the photo library</Link></div>
-      )}
+    <Page title={`${hello}${b.name ? `, ${b.name}` : ""}`} intro="Here’s what’s happening with your videos.">
+      <div className="center-wide">
+        <Flash searchParams={await searchParams} />
 
-      <div className="split">
-        <CreateForm photos={photos} disabled={!lib.meetsMinimum} instagram={instagram} />
-
-        <div>
-          <section className="card" id="how" aria-labelledby="how-title">
-            <h3 id="how-title" className="panel-title">How it works</h3>
-            <div className="how">
-              <div className="how-item">
-                <span className="how-icon orange"><Icon name="bolt" /></span>
-                <div><strong>Automatic</strong><p>Acknowledge the heads-up and we generate the video and post it for you. You will land on your results page.</p></div>
-              </div>
-              <div className="how-item">
-                <span className="how-icon blue"><Icon name="pencil" /></span>
-                <div><strong>Manual</strong><p>Skip the acknowledgement to review each shot, edit the voiceover, then approve.</p></div>
-              </div>
-              <div className="how-item">
-                <span className="how-icon green"><Icon name="chart" /></span>
-                <div><strong>Track results</strong><p>See your post and its status on every platform you published to.</p></div>
-              </div>
+        {!b.name && (
+          <div className="alert info">Start with <Link href="/profile">My business</Link>: your name, what you sell and your prices. Videos only say what is written there.</div>
+        )}
+        {!lib.meetsMinimum && (
+          <section className="card todo">
+            <span className="todo-media" style={{ display: "grid", placeItems: "center" }}><Icon name="image" size="lg" /></span>
+            <div className="todo-text">
+              <span className="badge warn">Before your first video</span>
+              <h3>Add a few photos of your business</h3>
+              <p>{lib.eligibleCount} of 6 photos so far. Rample makes every video from your real photos.</p>
             </div>
+            <Link href="/onboarding" className="btn primary lg">Add photos</Link>
           </section>
+        )}
 
-          <section className="card stack" id="ideas" aria-labelledby="ideas-title">
-            <h3 id="ideas-title">Need an idea?</h3>
-            <p className="muted small">Three ideas built from your profile, promotions, and photos. Picking one opens an editable brief.</p>
-            <Form action="suggestIdeasAction"><Submit className="block"><Icon name="sparkle" size="sm" /> Suggest ideas</Submit></Form>
-          </section>
-
-          {notes.length > 0 && (
-            <section className="card" aria-labelledby="notes-title">
-              <h3 id="notes-title">Notifications</h3>
-              <ul className="small">
-                {notes.map((n) => <li key={n.id}><span className="muted">{fmtDate(n.created_at)}:</span> {n.link ? <a href={n.link}>{n.message}</a> : n.message}</li>)}
-              </ul>
-            </section>
-          )}
-        </div>
-      </div>
-
-      {latestBatch.length > 0 && latestBatch.some((c) => !c.picked) && (
-        <>
-          <h2>Ideas for you</h2>
-          <div className="grid">
-            {latestBatch.map((c) => (
-              <div key={c.id} className="card stack" style={{ margin: 0 }}>
-                <span className="badge accent">{c.concept_type.replace(/_/g, " ")}</span>
-                <strong>{c.hook_idea}</strong>
-                <span className="small muted">{c.rationale}</span>
-                <span className="small">{c.facts_used.length ? `Uses ${c.facts_used.map(describeFact).join(", ")}` : "States no prices or dates"}</span>
-                <div className="thumbs">
-                  {c.suggested_asset_ids.slice(0, 3).map((id) => assetMap.get(id) && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={id} src={thumbUrl(assetMap.get(id)!.thumb_path)} alt="" />
-                  ))}
-                </div>
-                {c.picked ? <span className="badge good">Picked</span> : (
-                  <Form action="pickIdeaAction"><input type="hidden" name="concept_id" value={c.id} /><Submit className="primary block">Use this idea</Submit></Form>
-                )}
+        {waiting.slice(0, 3).map((w) => {
+          const t = NEEDS_YOU_TEXT[w.kind];
+          return (
+            <section key={`${w.projectId}-${w.kind}`} className="card todo">
+              {w.poster ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="todo-media" src={thumbUrl(w.poster)} alt="" />
+              ) : <span className="todo-media" />}
+              <div className="todo-text">
+                <span className={w.kind === "problem" || w.kind === "post_failed" ? "badge bad" : "badge warn"}>{t.badge}</span>
+                <h3>{t.line(w.title)}</h3>
+                <p>{t.sub}</p>
               </div>
+              <Link href={`/projects/${w.projectId}`} className="btn primary lg">{t.button}</Link>
+            </section>
+          );
+        })}
+        {waiting.length > 3 && <p className="small"><Link href="/drafts">See all {waiting.length} things waiting for you</Link></p>}
+
+        <div className="home-grid">
+          <section className="card">
+            <h2 style={{ margin: "0 0 6px" }}>Make a new video</h2>
+            <p className="muted grow">Tell Rample what to promote. It uses your photos and is usually ready in a few minutes.</p>
+            {making.length > 0 && (
+              <p className="small" style={{ margin: "0 0 14px" }}>
+                <span className="badge accent">Being made</span>{" "}
+                {making.slice(0, 2).map((p, i) => <span key={p.id}>{i > 0 && ", "}<Link href={`/projects/${p.id}`}>{p.title}</Link></span>)}
+                {making.length > 2 && ` and ${making.length - 2} more`}
+              </p>
+            )}
+            <Link href="/create" className="btn primary xl block"><Icon name="plus" size="sm" /> Make a video</Link>
+          </section>
+
+          <section className="card">
+            <div className="row spread">
+              <h2 style={{ margin: 0 }}>Auto-posting</h2>
+              <span className={autoOn && !b.paused ? "badge good" : b.paused ? "badge warn" : "badge"}>{!autoOn ? "Off" : b.paused ? "Paused" : "On"}</span>
+            </div>
+            <p className="muted" style={{ margin: "8px 0 0" }}>
+              {!autoOn
+                ? "Turn it on and Rample makes and posts videos for you every week."
+                : `${b.automatic_mode_setting === "review_first" ? "Rample asks you before each video posts." : "Rample posts each video once it passes its checks."} ${week.schedule}.`}
+            </p>
+            <ul className="sched grow">
+              {week.last && <li><span className={week.last.tone === "good" ? "dotmark done" : "dotmark"}>{week.last.tone === "good" ? "✓" : "•"}</span><div><strong>Last video</strong><div className="small muted">{week.last.text}</div></div></li>}
+              {autoOn && <li><span className="dotmark">•</span><div><strong>Next video</strong><div className="small muted">{week.next.text}</div></div></li>}
+            </ul>
+            <Link href="/marketing" className="btn lg block" style={{ marginTop: 12 }}>{autoOn ? "Change auto-posting" : "Set up auto-posting"}</Link>
+          </section>
+        </div>
+
+        <div className="row spread" style={{ marginTop: 30 }}>
+          <h2 style={{ margin: 0 }}>Your recent videos</h2>
+          {videos.length > 0 && <Link href="/drafts">See all</Link>}
+        </div>
+        {recent.length === 0 ? (
+          <div className="empty" style={{ marginTop: 14 }}>Your videos will show up here. <Link href="/create">Make your first one</Link>.</div>
+        ) : (
+          <div className="vthumbs" style={{ marginTop: 14 }}>
+            {recent.map((v) => (
+              <Link key={v.id} href={`/projects/${v.project_id}`} className="vthumb">
+                {v.poster_path ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="vimg" src={thumbUrl(v.poster_path)} alt="" />
+                ) : <div className="vimg" />}
+                <div className="vt">{v.title}</div>
+                <div className="vs">
+                  {v.publish_state === "posted" ? <span className="badge good">Posted</span>
+                    : waitingIds.has(v.project_id) ? <span className="badge warn">Needs you</span>
+                    : v.job_status === "queued" || v.job_status === "publishing" || v.publish_state === "approved" ? <span className="badge accent">Posting soon</span>
+                    : <span className="badge">Not posted</span>}
+                </div>
+              </Link>
             ))}
           </div>
-        </>
-      )}
+        )}
+
+        {notes.length > 0 && (
+          <details className="more" style={{ marginTop: 28 }}>
+            <summary>Recent updates <span className="muted">{notes.length}</span></summary>
+            <div className="more-body">
+              <ul className="small" style={{ margin: 0 }}>
+                {notes.map((n) => <li key={n.id}><span className="muted">{fmtDate(n.created_at)}:</span> {n.link ? <a href={n.link}>{n.message}</a> : n.message}</li>)}
+              </ul>
+            </div>
+          </details>
+        )}
+      </div>
     </Page>
   );
 }

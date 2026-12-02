@@ -1,47 +1,46 @@
 import Link from "next/link";
-import { SECTIONS, type SectionId } from "./nav-config";
+import type { SectionId } from "./nav-config";
 
 /**
- * Page frame: breadcrumb, title and header actions, then the page body.
- * The section's tabs live in the top bar (NavLinks.tsx).
+ * Page frame: an optional "back" link, the title and header actions, then the page body.
+ * The tabs live in the top bar (NavLinks.tsx).
  */
 export function Page({
-  section,
   crumbs,
+  back,
   title,
+  intro,
   actions,
   wide,
   children,
 }: {
-  section: SectionId;
-  /** Which tab this page is; the top bar works it out from the URL, so this is informational. */
+  section?: SectionId;
   active?: string;
+  /** Older pages pass crumbs; the last linked one becomes the "back" link. */
   crumbs?: (string | { label: string; href: string })[];
+  back?: { label: string; href: string };
   title: React.ReactNode;
+  /** One plain sentence under the title. */
+  intro?: React.ReactNode;
   actions?: React.ReactNode;
   wide?: boolean;
   children: React.ReactNode;
 }) {
-  const s = SECTIONS[section];
-  const trail = crumbs ?? [s.label];
+  const link = back ?? [...(crumbs ?? [])].reverse().find((c): c is { label: string; href: string } => typeof c !== "string");
   return (
     <div className="page">
       <div className="page-main">
         <div className="page-head">
           <div>
-            <div className="crumbs">
-              {trail.map((c, i) => (
-                <span key={i}>
-                  {i > 0 && " / "}
-                  {typeof c === "string" ? c : <Link href={c.href}>{c.label}</Link>}
-                </span>
-              ))}
-            </div>
+            {link && <div className="crumbs"><Link href={link.href}>← {link.label}</Link></div>}
             <h1>{title}</h1>
           </div>
           {actions && <div className="page-actions">{actions}</div>}
         </div>
-        <div className={wide ? "page-body wide" : "page-body"}>{children}</div>
+        <div className={wide ? "page-body wide" : "page-body"}>
+          {intro && <p className="page-intro">{intro}</p>}
+          {children}
+        </div>
       </div>
     </div>
   );

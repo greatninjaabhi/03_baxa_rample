@@ -20,12 +20,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const today = localDate(new Date(), b.timezone || "America/Chicago");
   const editing = sp.edit ? rows.find((r) => r.source === "owner" && r.id === sp.edit)?.owner ?? null : null;
   return (
-    <Page section="marketing" active="calendar" crumbs={["Marketing"]} title="Calendar">
-      <p className="muted">Ideas use your calendar to stay timely: built-in US holidays and seasons, promotions that start or end soon, and your own events. Anything you type into an item can be stated in a video. A closure changes what the videos say; it never skips a post.</p>
+    <Page back={{ label: "My business", href: "/profile" }} title="Holidays & events">
+      <p className="page-intro">Rample uses these to keep videos timely: US holidays and seasons, deals that start or end soon, and your own events. Anything you type here may be said in a video. A day you are closed changes what videos say; it never skips a post.</p>
       <Flash searchParams={sp} />
 
       <div className="card stack">
-        <h3>Ideas in the next 30 days could use</h3>
+        <h3>Coming up in the next 30 days</h3>
         {upcoming.length ? (
           <div className="row">{upcoming.map((u) => <span key={u.id} className="badge accent">{u.name}</span>)}</div>
         ) : (
