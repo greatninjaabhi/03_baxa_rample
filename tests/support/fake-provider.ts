@@ -12,11 +12,15 @@ import { localPath, putLocalFile } from "@/lib/server/storage";
 export const failingModels = new Set<string>();
 /** Model ids listed here act as if Higgsfield is out of credits: the job goes to the Pika backup. */
 export const backupModels = new Set<string>();
+/** Model ids listed here are accepted by Higgsfield and then fail because the account has no credits. */
+export const brokeModels = new Set<string>();
 
 export const fakeProvider: ProviderAdapter = {
   async submit(input) {
     const requestId = newId("fake_");
     if (failingModels.has(input.model.model_id)) return { requestId: `${requestId}_fail` };
+    if (brokeModels.has(input.model.model_id) && !input.avoidProviders?.includes(input.model.provider)) return { requestId: `${requestId}_broke` };
+    const switched = backupModels.has(input.model.model_id) || (brokeModels.has(input.model.model_id) && input.avoidProviders?.includes(input.model.provider));
     const dir = tmpDir("rample-fake-");
     try {
       const out = path.join(dir, "clip.mp4");
@@ -29,9 +33,10 @@ export const fakeProvider: ProviderAdapter = {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-    return backupModels.has(input.model.model_id) ? { requestId, provider: "pika", note: "higgsfield refused (403)" } : { requestId };
+    return switched ? { requestId, provider: "pika", note: "higgsfield refused (403)" } : { requestId };
   },
   async poll(model, requestId, provider) {
+    if (requestId.endsWith("_broke")) return { status: "failed", error: "provider status failed (Your credit balance is too low to complete this request. Please top up your balance and try again.)" };
     if (requestId.endsWith("_fail")) return { status: "failed", error: `fake provider failure for ${model.model_id}` };
     if (backupModels.has(model.model_id) && provider !== "pika") return { status: "failed", error: "polled the wrong provider" };
     return { status: "succeeded", output: { storagePath: `fake-renders/${requestId}.mp4` } };
@@ -40,4 +45,5 @@ export const fakeProvider: ProviderAdapter = {
     return true;
   },
   cost: httpAdapter.cost,
+  backupProvider: (m) => (m.provider === "higgsfield" ? "pika" : null),
 };

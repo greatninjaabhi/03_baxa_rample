@@ -8,7 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rample-providers-"));
 Object.assign(process.env, { PGLITE_DIR: "memory://", STORAGE_DIR: path.join(tmp, "storage"), AI_MODE: "mock", APP_SECRET: "test-secret-0123456789" });
 
-const { httpAdapter } = await import("@/lib/server/providers");
+const { httpAdapter, isOutOfCredits } = await import("@/lib/server/providers");
 const { getRegistry } = await import("@/lib/server/repo");
 type Model = Awaited<ReturnType<typeof getRegistry>>[number];
 let models: Model[];
@@ -106,5 +106,30 @@ describe("Gemini Omni 1.2 Flash", () => {
     expect(sent[0].body).toEqual({ image_urls: ["https://media.example/x.jpg"], prompt: "Slow push in", duration: 8, resolution: "1080p", aspect_ratio: "9:16" });
     expect(httpAdapter.cost(omni, 5)).toBeCloseTo(0.607, 2);
     await expect(httpAdapter.submit(input(omni, 20))).rejects.toThrow("cannot cover 20s");
+  });
+});
+
+describe("out of credits", () => {
+  it("recognises every way the providers say it", () => {
+    for (const e of ['higgsfield submit failed (403): {"detail":"not_enough_credits"}', "Insufficient balance", "provider status failed (Your credit balance is too low to complete this request. Please top up your balance and try again.)", "insufficient_balance"])
+      expect(isOutOfCredits(e), e).toBe(true);
+    for (const e of ["provider status failed", "fake provider failure", "poll 404", null]) expect(isOutOfCredits(e)).toBe(false);
+  });
+
+  it("goes straight to Pika when Higgsfield just ran out, without trying Higgsfield again", async () => {
+    Object.assign(process.env, { HIGGSFIELD_API_KEY: "id:secret", PIKA_API_KEY: "pk" });
+    const sent = stubFetch(() => ({ status: 200, body: { id: "media_2", status: "queued" } }));
+    const r = await httpAdapter.submit({ ...input(byId("kling-4-0")), avoidProviders: ["higgsfield"] });
+    expect(r.provider).toBe("pika");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toContain("pika.art");
+  });
+
+  it("still uses Higgsfield for a model with no backup on a key-less Pika", async () => {
+    Object.assign(process.env, { HIGGSFIELD_API_KEY: "id:secret" });
+    const sent = stubFetch(() => ({ status: 200, body: { status: "queued", request_id: "hf_9" } }));
+    const r = await httpAdapter.submit({ ...input(byId("kling-4-0")), avoidProviders: ["higgsfield"] });
+    expect(r.provider).toBe("higgsfield");
+    expect(sent[0].url).toContain("higgsfield");
   });
 });

@@ -21,7 +21,7 @@ Object.assign(process.env, {
 
 const db = await import("@/lib/server/db");
 const { setAdapter } = await import("@/lib/server/providers");
-const { fakeProvider, failingModels, backupModels } = await import("./support/fake-provider");
+const { fakeProvider, failingModels, backupModels, brokeModels } = await import("./support/fake-provider");
 const usage = await import("@/lib/server/usage");
 setAdapter(fakeProvider);
 const { createUser, login, userForSession } = await import("@/lib/server/accounts");
@@ -174,6 +174,16 @@ describe("Manual Mode", () => {
     firstAnimated.fallback_model_ids = [hfFallback];
     await db.q("UPDATE scenes SET fallback_model_ids = $2 WHERE id = $1", [firstAnimated.id, JSON.stringify([hfFallback])]);
     backupModels.add(hfFallback);
+    // Another scene's Higgsfield model accepts the job and then fails for lack of credits:
+    // the same job is retried on the Pika backup, without using up a fallback attempt.
+    const brokeScene = scenes.find((s) => s.treatment === "animate" && s.id !== firstAnimated.id);
+    const brokeModel = ["kling-4-0", "seedance-2-5", "wan-3-0-prime"].find((m) => m !== firstAnimated.model_id && m !== hfFallback)!;
+    if (brokeScene) {
+      brokeScene.model_id = brokeModel;
+      await db.q("UPDATE scenes SET model_id = $2, fallback_model_ids = '[]' WHERE id = $1", [brokeScene.id, brokeModel]);
+      brokeModels.add(brokeModel);
+    }
+    expect(brokeScene).toBeTruthy();
     // No credits before approval.
     expect((await db.q("SELECT * FROM render_jobs WHERE project_id = $1", [projectId])).length).toBe(0);
     await sb.approveVersion(projectId, businessId, latest.version, owner.id);
@@ -194,6 +204,13 @@ describe("Manual Mode", () => {
     expect(Number(jobs[1].credits_used)).toBeCloseTo(fakeProvider.cost(fbModel, Number(firstAnimated.duration_s), "pika"), 3);
     expect((await db.q("SELECT 1 FROM audit_events WHERE action = 'render.provider_switched' AND record_id = $1", [jobs[1].id])).length).toBe(1);
     backupModels.clear();
+    if (brokeScene) {
+      brokeModels.clear();
+      const bj = await db.q<any>("SELECT * FROM render_jobs WHERE scene_id = $1", [brokeScene.id]);
+      expect(bj).toHaveLength(1);
+      expect(bj[0]).toMatchObject({ status: "succeeded", provider: "pika", attempt_number: 1 });
+      expect((await db.q("SELECT 1 FROM audit_events WHERE action = 'render.out_of_credits_retry' AND record_id = $1", [bj[0].id])).length).toBe(1);
+    }
     const fv = (await latestFinalVideo(projectId))!;
     expect(fv.technical_check_status).toBe("passed");
     const pr = await probe(await localPath(fv.file_path!));

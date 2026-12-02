@@ -12,6 +12,13 @@ export interface SubmitInput {
   sceneDurationS: number;
   aspectRatio: string;
   idempotencyKey: string;
+  /** Providers known to be out of credits right now: go straight to the model's backup when it has one. */
+  avoidProviders?: string[];
+}
+
+/** A provider error that means the account has no credits left (not a problem with this one clip). */
+export function isOutOfCredits(error: string | null | undefined): boolean {
+  return /not_enough_credits|insufficient[_ ]balance|credit balance is too low|top up your balance|out of credits/i.test(error ?? "");
 }
 
 export type PollResult =
@@ -29,6 +36,8 @@ export interface ProviderAdapter {
   cost(model: RegistryModel, sceneDurationS: number, provider?: string): number;
   /** False when no API key is set for the model's provider or its backup, so routing skips it. */
   ready?(model: RegistryModel): boolean;
+  /** The other provider that can run this model, when it has a key. */
+  backupProvider?(model: RegistryModel): string | null;
 }
 
 // ---------- HTTP adapter driven by each model's request_config ----------
@@ -134,6 +143,11 @@ async function submitTo(provider: string, rc: CallConfig, input: SubmitInput): P
 export const httpAdapter: ProviderAdapter = {
   async submit(input) {
     const rc = input.model.request_config as unknown as RequestConfig;
+    // The main provider just ran out of credits: do not spend a submit (and an attempt) finding that out again.
+    if (input.avoidProviders?.includes(input.model.provider) && rc.backup && hasKey(rc.backup.provider)) {
+      const requestId = await submitTo(rc.backup.provider, rc.backup, input);
+      return { requestId, provider: rc.backup.provider, note: `${input.model.provider} is out of credits; sent to ${rc.backup.provider}` };
+    }
     try {
       return { requestId: await submitTo(input.model.provider, rc, input), provider: input.model.provider };
     } catch (e) {
@@ -171,6 +185,10 @@ export const httpAdapter: ProviderAdapter = {
     return r.ok;
   },
   cost,
+  backupProvider(model) {
+    const rc = model.request_config as unknown as RequestConfig;
+    return rc.backup && hasKey(rc.backup.provider) ? rc.backup.provider : null;
+  },
   ready(model) {
     const rc = model.request_config as unknown as RequestConfig;
     return hasKey(model.provider) || Boolean(rc.backup && hasKey(rc.backup.provider));

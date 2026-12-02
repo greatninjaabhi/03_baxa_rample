@@ -5,7 +5,7 @@ import { nextAutomaticAttempt } from "../../core/pipeline-rules";
 import type { RegistryModel } from "../../core/router-rules";
 import { audit } from "../audit";
 import { newId, one, q, json } from "../db";
-import { getAdapter } from "../providers";
+import { getAdapter, isOutOfCredits } from "../providers";
 import { addSpend, getRegistry } from "../repo";
 import { createPublicLink, putFile, revokePublicLink } from "../storage";
 import { getScenes, type Project, type SceneRow, type Version } from "./storyboard";
@@ -181,6 +181,7 @@ export async function processQueuedJobs(now = new Date()): Promise<number> {
         sceneDurationS: Number(scene.duration_s),
         aspectRatio: "9:16",
         idempotencyKey: job.idempotency_key,
+        avoidProviders: await providersOutOfCredits(),
       });
       // The job may have gone to the model's backup provider (Pika when Higgsfield is out of credits).
       const provider = sent.provider ?? job.provider;
@@ -210,9 +211,42 @@ async function storeOutput(job: RenderJob, output: { storagePath?: string; url?:
   return putFile(`businesses/${p.business_id}/clips/${job.scene_id}-${job.attempt_number}.mp4`, Buffer.from(await res.arrayBuffer()));
 }
 
-/** A job still pending after this long is treated as a provider failure and moved to its fallback model. */
+/**
+ * A job still pending after this long is treated as a provider failure and moved to its fallback model.
+ * Kept generous: a job given up on usually still finishes (and is billed) at the provider, so a short
+ * timeout pays for the same clip twice.
+ */
 export function pollTimeoutMs(model: RegistryModel | undefined): number {
-  return Math.max(12 * 60_000, (model?.latency_s ?? 180) * 4 * 1000);
+  return Math.max(25 * 60_000, (model?.latency_s ?? 180) * 6 * 1000);
+}
+
+/** Providers that reported "out of credits" in the last 30 minutes. */
+export async function providersOutOfCredits(): Promise<string[]> {
+  const rows = await q<{ provider: string; error: string }>(
+    "SELECT DISTINCT provider, error FROM render_jobs WHERE status = 'failed' AND finished_at > now() - interval '30 minutes' AND error IS NOT NULL",
+  );
+  const retried = await q<{ provider: string }>(
+    "SELECT DISTINCT detail->>'from' AS provider FROM audit_events WHERE action = 'render.out_of_credits_retry' AND created_at > now() - interval '30 minutes'",
+  );
+  return [...new Set([...rows.filter((r) => isOutOfCredits(r.error)).map((r) => r.provider), ...retried.map((r) => r.provider)])].filter(Boolean);
+}
+
+/**
+ * The provider ran out of credits after accepting the job. That says nothing about the clip, so the
+ * same job goes back in the queue for the model's backup provider instead of using up a fallback attempt.
+ */
+async function retryOnBackup(job: RenderJob, model: RegistryModel | undefined, error: string): Promise<boolean> {
+  if (!model || !isOutOfCredits(error) || job.provider !== model.provider || !getAdapter().backupProvider?.(model)) return false;
+  if ((job.error ?? "").includes("retrying on backup")) return false; // once per job: never a loop
+  const back = await q(
+    "UPDATE render_jobs SET status = 'queued', submitted_at = NULL, provider_request_id = NULL, error = $2, finished_at = NULL WHERE id = $1 AND status = 'submitted' RETURNING id",
+    [job.id, `${job.provider} out of credits; retrying on backup`],
+  );
+  if (!back.length) return false;
+  await revokePublicLink(String(job.input.start_image_link ?? "") || null);
+  await q("UPDATE scenes SET render_status = 'queued' WHERE id = $1", [job.scene_id]);
+  await audit("render-service", "render.out_of_credits_retry", "render_job", job.id, { model: job.model_id, from: job.provider, error: error.slice(0, 200) });
+  return true;
 }
 
 export async function pollSubmittedJobs(now = new Date()): Promise<number> {
@@ -235,6 +269,8 @@ async function pollOne(job: RenderJob, registry: RegistryModel[], now: Date): Pr
   }
   if (result.status === "pending") {
     if (job.submitted_at && now.getTime() - new Date(job.submitted_at).getTime() > pollTimeoutMs(model)) {
+      // Stop the provider where it allows it, so the abandoned clip is not billed.
+      if (model && job.provider_request_id) await getAdapter().cancel(model, job.provider_request_id, job.status, job.provider).catch(() => false);
       if (!(await failJob(job, "timeout", "Provider did not finish in time"))) return false;
       await addSpend(p.business_id, -Number(job.estimated_credits), now);
       await afterProviderFailure(job);
@@ -243,6 +279,10 @@ async function pollOne(job: RenderJob, registry: RegistryModel[], now: Date): Pr
     return false;
   }
   if (result.status === "failed") {
+    if (await retryOnBackup(job, model, result.error)) {
+      await addSpend(p.business_id, -Number(job.estimated_credits), now);
+      return true;
+    }
     if (!(await failJob(job, "provider", result.error))) return false;
     await revokePublicLink(String(job.input.start_image_link ?? "") || null);
     await addSpend(p.business_id, -Number(job.estimated_credits), now); // failed provider jobs are not charged
