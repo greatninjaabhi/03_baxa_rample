@@ -4,24 +4,6 @@ import { LIMITS } from "./vocab";
 
 export type VersionState = "draft" | "revised" | "approved" | "rendering" | "in_review" | "complete" | "failed";
 
-const TRANSITIONS: Record<VersionState, VersionState[]> = {
-  draft: ["approved"],
-  revised: ["approved"],
-  approved: ["rendering", "failed"],
-  rendering: ["in_review", "complete", "failed"],
-  in_review: ["rendering", "complete", "failed"],
-  complete: ["rendering"], // a reviewer send-back re-renders one scene
-  failed: [],
-};
-
-export function canTransition(from: VersionState, to: VersionState): boolean {
-  return TRANSITIONS[from].includes(to);
-}
-
-export function assertTransition(from: VersionState, to: VersionState): void {
-  if (!canTransition(from, to)) throw new Error(`Invalid storyboard version transition ${from} -> ${to}`);
-}
-
 const LOCKED: VersionState[] = ["approved", "rendering", "in_review"];
 
 /** FR-35: no edits while a version is rendering or in review. */

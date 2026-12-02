@@ -86,7 +86,7 @@ export async function deliverNotifications(now = new Date()): Promise<number> {
       await q("UPDATE notifications SET email_state = 'skipped' WHERE id = $1", [n.id]);
       continue;
     }
-    // The account email (test@rample.ai) is a placeholder and is never used as a default.
+    // The sign-in email is never used as a default alert address.
     if (!isValidEmail(n.notify_email ?? "")) {
       await skip("no alert email address is saved");
       continue;

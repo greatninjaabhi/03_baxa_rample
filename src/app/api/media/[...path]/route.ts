@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { serveFile } from "@/lib/server/serve";
 import { directUrl, fileExists, localPath, putLocalFile, verifySignedUrl } from "@/lib/server/storage";
-import { ffmpeg, tmpDir } from "@/lib/server/media/ffmpeg";
+import { ffmpeg, SAFE_INPUT, tmpDir } from "@/lib/server/media/ffmpeg";
 
 // Serves stored media through signed URLs. With Supabase Storage configured, it
 // answers with a redirect to a short-lived Supabase URL, so the file itself never
@@ -49,7 +49,7 @@ async function smallVersion(rel: string): Promise<string> {
   const dir = tmpDir("rample-thumb-");
   try {
     const out = path.join(dir, png ? "t.png" : "t.jpg");
-    await ffmpeg(["-i", src, "-vf", `scale='min(${SMALL_WIDTH},iw)':-2`, "-frames:v", "1", ...(png ? [] : ["-q:v", "4"]), out], 30_000);
+    await ffmpeg([...SAFE_INPUT, "-i", src, "-vf", `scale='min(${SMALL_WIDTH},iw)':-2`, "-frames:v", "1", ...(png ? [] : ["-q:v", "4"]), out], 30_000);
     await putLocalFile(small, out);
     return small;
   } finally {

@@ -30,9 +30,6 @@ export interface Run {
   updated_at: Date;
 }
 
-/** Runs that are still going: preparing (running), in production waiting to post (scheduled), or waiting for the owner's plan approval. */
-export const LIVE_RUN_STATUSES = ["running", "scheduled", "retrying", "awaiting_plan"] as const;
-
 // ---------------------------------------------------------------- schedule (AM4-4, AM4-7)
 
 /** The measured 90th percentile of (run start to final video ready) once there are 10 completed runs. */

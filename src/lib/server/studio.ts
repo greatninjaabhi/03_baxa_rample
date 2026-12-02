@@ -1,6 +1,5 @@
 // Read helpers for the Content Studio lists (Draft and Posted pages).
 import { q } from "./db";
-import { projectCosts } from "./usage";
 
 export interface StudioProject { id: string; title: string; origin: string; status: string; current_version: number; created_at: Date }
 export interface StudioVideo {
@@ -29,13 +28,6 @@ export async function studioVideos(businessId: string): Promise<StudioVideo[]> {
   );
   return rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 }
-
-export async function costsFor(projectIds: string[]) {
-  const costs = await projectCosts([...new Set(projectIds)]);
-  return (projectId: string) => costs.get(projectId) ?? { video: 0, claude: 0, voice: 0, total: 0 };
-}
-
-export const MODE_LABEL = (origin: string) => (origin === "auto" ? "Automatic" : origin === "suggested" ? "Suggested" : "Manual");
 
 export type NeedsYouKind = "ready" | "approve" | "post_failed" | "plan" | "problem";
 export interface NeedsYou { projectId: string; title: string; poster: string | null; kind: NeedsYouKind }

@@ -160,14 +160,6 @@ export function resolveChoice(settings: MusicSettings, video: VideoMusic | null,
   return { ...mix, kind: "pick", track_id: null, mood, ai: settings.ai };
 }
 
-/** Plain words for what a choice does, for the owner. */
-export function describeChoice(c: ResolvedChoice, trackTitle?: string | null): string {
-  if (c.kind === "none") return "No music";
-  const mix = `${VOLUME_LABEL[c.volume].toLowerCase()} volume${c.duck ? ", softer under the voice" : ""}`;
-  if (c.kind === "track") return `${trackTitle ? `“${trackTitle}”` : "Your chosen track"}, ${mix}`;
-  return `${MOOD_LABEL[c.mood]} music picked by Rample${c.ai ? " (a new track made for the video when possible)" : ""}, ${mix}`;
-}
-
 /** The ffmpeg audio filter for the music bed, before it is mixed with the voice. */
 export function musicFilter(mix: MusicMix, totalS: number): string {
   const parts = ["aformat=sample_rates=44100:channel_layouts=stereo", `volume=${VOLUME_GAIN[mix.volume]}`];

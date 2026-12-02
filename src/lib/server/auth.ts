@@ -34,3 +34,15 @@ export async function setSessionCookie(token: string): Promise<void> {
     maxAge: 60 * 60 * 24 * 14,
   });
 }
+
+/** The request comes from a page on this site (the Origin header matches the host). */
+export function sameOrigin(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return false;
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}

@@ -158,7 +158,6 @@ export async function processQueuedJobs(now = new Date()): Promise<number> {
       new Date(now.getTime() - STALE_SUBMIT_MS),
     ]);
     if (!claimed.length) continue;
-    const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [job.storyboard_version_id]);
     const p = await one<Project>("SELECT * FROM projects WHERE id = $1", [job.project_id]);
     const scene = await one<SceneRow>("SELECT * FROM scenes WHERE id = $1", [job.scene_id]);
     if (p.deleted_at) {

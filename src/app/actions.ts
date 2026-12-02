@@ -7,6 +7,7 @@ import { login } from "@/lib/server/accounts";
 import { AiError } from "@/lib/server/ai";
 import { requireUser, requireSignedIn, setSessionCookie } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
+import { clear as clearLimit, clientIp, enforce, limitCostly, LIMITS_PER_WINDOW } from "@/lib/server/rate-limit";
 import { json, newId, NotFoundError, q, UserError } from "@/lib/server/db";
 import { driveAndChain, driveNeeded, FUNCTION_BUDGET_MS } from "@/lib/server/drive";
 import { tick } from "@/lib/server/jobs";
@@ -32,7 +33,8 @@ import { ASAP, SLOT_WEEKDAYS, type PostSlot } from "@/lib/core/schedule";
 import { factSourcesFor, getBusiness, liveConnection } from "@/lib/server/repo";
 import { normalizeVoice, normalizeVideoVoice, VETTED_VOICES, VOICE_STYLE_STABILITY, type VoiceStyle } from "@/lib/server/voice/settings";
 import { isValidEmail } from "@/lib/server/email";
-import { confirmNoVoice, restyleVideo, retryVoiceover } from "@/lib/server/pipeline/assemble";
+import { safeLocalPath } from "@/lib/core/safe-path";
+import { confirmNoVoice, retryVoiceover } from "@/lib/server/pipeline/assemble";
 import * as cal from "@/lib/server/pipeline/calendar";
 import * as music from "@/lib/server/music";
 import { MOODS, VOLUMES, normalizeVideoMusic, type Mood, type MusicSettings } from "@/lib/core/music";
@@ -49,8 +51,9 @@ function withParam(path: string, key: string, value: string): string {
 function messageOf(e: unknown): string {
   if (e instanceof sb.ValidationFailure) return `The storyboard did not pass validation: ${e.errors.join(" ")}`;
   if (e instanceof UserError || e instanceof AiError || e instanceof ConceptFailure || e instanceof NotFoundError) return e.message;
+  // Unexpected errors can carry internal details (SQL, file paths, provider responses): log them, show a plain message.
   console.error(e);
-  return `Something went wrong: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400);
+  return "Something went wrong. Please try again.";
 }
 
 /** Runs fn; on error redirects back with the message, otherwise to fn's target (or back). */
@@ -62,14 +65,18 @@ async function act(back: string, fn: () => Promise<string | void>): Promise<neve
     target = withParam(back, "error", messageOf(e));
   }
   revalidatePath("/", "layout");
-  redirect(target);
+  redirect(safeLocalPath(target));
 }
 
 // ------------------------------------------------------------- accounts
 
 export async function loginAction(f: FormData) {
   await act("/login", async () => {
+    const ip = await clientIp();
+    await enforce(`login:ip:${ip}`, LIMITS_PER_WINDOW.loginPerIp, "sign-in attempts");
+    await enforce("login:account", LIMITS_PER_WINDOW.loginPerAccount, "sign-in attempts");
     const token = await login(s(f, "email"), String(f.get("password") ?? ""));
+    await clearLimit(`login:ip:${ip}`);
     await setSessionCookie(token);
     return "/";
   });
@@ -147,6 +154,8 @@ export async function uploadOnePhotoAction(f: FormData): Promise<{ ok: boolean; 
   try {
     if (!(file instanceof File) || file.size === 0) throw new UserError("Choose a photo.");
     if (!b(f, "rights")) throw new UserError("Confirm you have the right to use these photos.");
+    // Each photo is tagged by Claude, so uploads have their own (larger) hourly limit.
+    await enforce(`photos:${user.id}`, LIMITS_PER_WINDOW.photos, "photo uploads in the last hour");
     await uploadPhoto({ businessId, actor: user.id, filename: name, data: Buffer.from(await file.arrayBuffer()), rightsConfirmed: true, customerFace: b(f, "customer_face"), consent: b(f, "consent") });
     return { ok: true, message: name };
   } catch (e) {
@@ -206,14 +215,6 @@ export async function deleteAssetAction(f: FormData) {
 
 // ------------------------------------------------------------- Manual Mode
 
-export async function newProjectAction(f: FormData) {
-  const { user, businessId } = await requireUser();
-  await act("/create", async () => {
-    const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt") });
-    return `/projects/${p.id}`;
-  });
-}
-
 /** Runs prepareProject after the response, then keeps an approved video's render moving. */
 async function prepareInBackground(projectId: string, businessId: string, actor: string, started: number): Promise<void> {
   try {
@@ -239,6 +240,7 @@ export async function createVideoAction(f: FormData) {
   const raw = s(f, "mode");
   const mode = raw === "auto" ? "post" : raw === "watch" || raw === "post" ? raw : "plan";
   await act("/create", async () => {
+    await limitCostly(user.id);
     const p = await sb.createManualProject({ businessId, actor: user.id, prompt: s(f, "prompt"), deferBrief: true });
     const title = s(f, "title").slice(0, 80);
     if (title) await q("UPDATE projects SET title = $2, updated_at = now() WHERE id = $1", [p.id, title]);
@@ -257,6 +259,7 @@ export async function retryPrepareAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(`/projects/${id}`, async () => {
+    await limitCostly(user.id);
     const p = await sb.getProject(id);
     if (p.business_id !== businessId) throw new NotFoundError("Project not found.");
     await q("UPDATE projects SET failure_reason = NULL, updated_at = now() WHERE id = $1", [id]);
@@ -278,19 +281,26 @@ export async function continueManuallyAction(f: FormData) {
 export async function suggestIdeasAction() {
   const { user, businessId } = await requireUser();
   await act("/create#ideas", async () => {
+    await limitCostly(user.id);
     await suggestIdeas(businessId, user.id);
   });
 }
 
 export async function pickIdeaAction(f: FormData) {
   const { user, businessId } = await requireUser();
-  await act("/create#ideas", async () => `/projects/${(await pickConcept(s(f, "concept_id"), businessId, user.id)).id}`);
+  await act("/create#ideas", async () => {
+    await limitCostly(user.id);
+    return `/projects/${(await pickConcept(s(f, "concept_id"), businessId, user.id)).id}`;
+  });
 }
 
 export async function answerQuestionAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
-  await act(`/projects/${id}`, async () => sb.answerClarifying(id, businessId, user.id, s(f, "answer")));
+  await act(`/projects/${id}`, async () => {
+    await limitCostly(user.id);
+    await sb.answerClarifying(id, businessId, user.id, s(f, "answer"));
+  });
 }
 
 export async function editBriefAction(f: FormData) {
@@ -316,6 +326,7 @@ export async function generateStoryboardAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(`/projects/${id}`, async () => {
+    await limitCostly(user.id);
     await sb.getProject(id, businessId);
     await sb.generateStoryboard(id, user.id);
   });
@@ -332,6 +343,7 @@ export async function reviseChatAction(f: FormData) {
   const id = s(f, "project_id");
   const back = projectBack(f, id);
   await act(back, async () => {
+    await limitCostly(user.id);
     // From the Edit shot page the change is scoped to that one shot.
     const scene = Number(s(f, "scene_order"));
     const instruction = s(f, "instruction");
@@ -392,6 +404,7 @@ export async function approveAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(`/projects/${id}`, async () => {
+    await limitCostly(user.id);
     await sb.approveVersion(id, businessId, Number(s(f, "version")), user.id);
     // Submit the scenes now and keep the render moving in the background until
     // the video is assembled, instead of waiting for the next scheduled tick.
@@ -513,6 +526,7 @@ export async function makeVideoNowAction() {
   const started = Date.now();
   const { user, businessId } = await requireUser();
   await act("/marketing", async () => {
+    await limitCostly(user.id);
     const run = await auto.makeVideoNow(businessId, user.id);
     if (run.outcome === "skipped") return withParam("/marketing", "error", `No video was started: ${run.skip_reason ?? "not eligible"}`);
     if (run.outcome === "error") return withParam("/marketing", "error", "Something went wrong while preparing the video. Rample will try again at the next slot.");
@@ -539,6 +553,7 @@ export async function approvePlanAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(`/projects/${id}`, async () => {
+    await limitCostly(user.id);
     await auto.approvePlan(id, businessId, user.id);
     keepMoving(id, started);
     return withParam(`/projects/${id}`, "ok", "Plan approved. Rendering has started.");
@@ -624,22 +639,11 @@ export async function saveVoiceAction(f: FormData) {
   });
 }
 
-export async function restyleAction(f: FormData) {
-  const { user, businessId } = await requireUser();
-  const id = s(f, "project_id");
-  await act(`/projects/${id}`, async () => {
-    await restyleVideo(id, businessId, user.id, {
-      text_mode: s(f, "text_mode") === "captions" ? "captions" : "details_only",
-      preset: PRESETS.includes(s(f, "preset") as never) ? (s(f, "preset") as CaptionStyle["preset"]) : null,
-    });
-    return withParam(`/projects/${id}`, "ok", "Re-assembled with the new text style. No clips were re-rendered.");
-  });
-}
-
 export async function retryVoiceAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(`/projects/${id}`, async () => {
+    await limitCostly(user.id);
     const fv = await retryVoiceover(id, businessId, user.id);
     return fv.voice_status === "failed" ? withParam(`/projects/${id}`, "error", `The voiceover still failed: ${fv.voice_detail ?? "unknown error"}`) : withParam(`/projects/${id}`, "ok", "Voiceover added. Check the video again.");
   });
@@ -650,6 +654,7 @@ export async function regenerateCaptionAction(f: FormData) {
   const id = s(f, "project_id");
   const back = s(f, "back").startsWith(`/projects/${id}`) ? s(f, "back") : `/projects/${id}`;
   await act(back, async () => {
+    await limitCostly(user.id);
     await sb.regenerateCaption(id, businessId, user.id, s(f, "instruction"));
     return withParam(back, "ok", "New caption written.");
   });
@@ -702,6 +707,7 @@ export async function runNowAction() {
   const started = Date.now();
   const { user, businessId } = await requireUser();
   await act("/marketing#test", async () => {
+    await limitCostly(user.id);
     const run = await auto.runNowForTesting(businessId, user.id);
     if (run.outcome === "skipped") return withParam("/marketing#test", "error", `The run was skipped: ${run.skip_reason ?? "not eligible"}`);
     if (driveNeeded()) keepMoving(run.project_id, started);
@@ -880,6 +886,7 @@ export async function editorSaveAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(editorPage(id), async () => {
+    await limitCostly(user.id);
     const scenes: sb.EditorSceneChange[] = [];
     for (const [k, v] of f.entries()) {
       const m = /^(vo|ost)_(\d+)$/.exec(k);
@@ -917,6 +924,7 @@ export async function editorSceneAction(f: FormData) {
   const { user, businessId } = await requireUser();
   const id = s(f, "project_id");
   await act(editorPage(id), async () => {
+    await limitCostly(user.id);
     const order = Number(s(f, "scene_order"));
     const replace = s(f, "op") === "replace";
     const change: sb.EditorSceneChange = replace
@@ -938,6 +946,7 @@ export async function editorAskAction(f: FormData) {
   const id = s(f, "project_id");
   const page = editorBack(f, id);
   await act(`${page}#ask`, async () => {
+    await limitCostly(user.id);
     const pending = await editor.planEdit(id, businessId, user.id, s(f, "instruction"));
     const nothing = !pending.plan.scenes.length && !pending.plan.voice_mode && pending.plan.caption === null && pending.plan.hashtags === null && !pending.plan.text_style && !pending.plan.music && !pending.plan.voice;
     // Nothing to apply: do not leave an empty plan with a "Make this change" button behind.
@@ -952,6 +961,7 @@ export async function editorApplyPlanAction(f: FormData) {
   const id = s(f, "project_id");
   const page = editorBack(f, id);
   await act(`${page}#ask`, async () => {
+    await limitCostly(user.id);
     try {
       return editorOutcome(id, await editor.applyPendingEdit(id, businessId, user.id), started, page);
     } catch (e) {
@@ -1003,6 +1013,7 @@ export async function editorMusicAction(f: FormData) {
   const id = s(f, "project_id");
   const page = editorBack(f, id);
   await act(`${page}#music`, async () => {
+    await limitCostly(user.id);
     const mode = s(f, "music_mode");
     const set = mode === "default" ? null : normalizeVideoMusic({
       mode,

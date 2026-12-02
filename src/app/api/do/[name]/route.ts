@@ -1,4 +1,5 @@
 import * as actions from "@/app/actions";
+import { sameOrigin } from "@/lib/server/auth";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -14,17 +15,6 @@ function redirectTarget(e: unknown): string | null {
   if (typeof digest !== "string" || !digest.startsWith("NEXT_REDIRECT;")) return null;
   const parts = digest.split(";");
   return parts.slice(2, -2).join(";") || null;
-}
-
-function sameOrigin(req: Request): boolean {
-  const origin = req.headers.get("origin");
-  if (!origin) return false;
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ name: string }> }) {

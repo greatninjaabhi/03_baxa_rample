@@ -17,8 +17,6 @@ export interface CaptionPrefs {
   banned: string[];
 }
 
-export const DEFAULT_CAPTION_PREFS: CaptionPrefs = { length: "medium", emoji: "few", tone: "", signature: "", always_hashtags: [], banned: [] };
-
 export function normalizeHashtag(h: string): string | null {
   const t = h.trim().replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, "");
   return t ? `#${t}` : null;

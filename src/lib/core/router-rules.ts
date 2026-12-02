@@ -120,12 +120,6 @@ export function ruleConfidence(model: RegistryModel, sceneTags: string[]): "high
   return "low";
 }
 
-export function isStale(model: Pick<RegistryModel, "evaluated_on">, today: string, windowDays: number): boolean {
-  if (!model.evaluated_on) return true;
-  const age = (Date.parse(today) - Date.parse(model.evaluated_on)) / 86_400_000;
-  return age > windowDays;
-}
-
 export interface TestSceneScore {
   scene: number;
   fidelity: number;

@@ -4,7 +4,7 @@ import { addDays, BUILTIN_CALENDAR, builtinFor, resolveBuiltin } from "../../cor
 import { activeCalendarItems, type OwnerCalendarItem } from "../../core/calendar";
 import { localDate } from "../../core/schedule";
 import { audit } from "../audit";
-import { maybe, newId, q, UserError } from "../db";
+import { newId, q, UserError } from "../db";
 import { getBusiness, getOwnerCalendar, mutedBuiltins } from "../repo";
 
 export interface CalendarInput {
@@ -118,8 +118,4 @@ export async function upcomingForIdeas(businessId: string, now = new Date()) {
     }
   }
   return [...seen.values()];
-}
-
-export async function getItem(businessId: string, id: string) {
-  return maybe<OwnerCalendarItem>("SELECT * FROM calendar_items WHERE id = $1 AND business_id = $2", [id, businessId]);
 }

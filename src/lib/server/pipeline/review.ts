@@ -57,7 +57,6 @@ export async function sendSceneBack(sceneId: string, modelId: string, reviewer: 
   const registry = await getRegistry();
   const pick = validatePick(modelId, scene, registry);
   if (!pick.ok) throw new UserError(`Invalid model: ${pick.error}`);
-  const model = registry.find((m) => m.model_id === modelId)!;
   if (fvId) {
     await q("INSERT INTO human_reviews (id, final_video_id, reviewer, decision, notes, scene_id, model_sent_back_to) VALUES ($1,$2,$3,'sent_back',$4,$5,$6)", [newId("hr_"), fvId, reviewer, notes, sceneId, modelId]);
     await q("UPDATE final_videos SET review_status = 'sent_back' WHERE id = $1", [fvId]);

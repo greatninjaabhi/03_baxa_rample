@@ -369,12 +369,6 @@ export async function selectConceptForRun(input: { businessId: string; runId: st
   };
 }
 
-/** Kept for scripts and tests: generate and store `count` scored ideas. */
-export async function generateConcepts(input: { businessId: string; count: number; source: "auto" | "suggest"; runId?: string | null; now?: Date }): Promise<ConceptRow[]> {
-  if (input.source === "auto") return [(await selectConceptForRun({ businessId: input.businessId, runId: input.runId ?? null, now: input.now ?? new Date(), postAt: null })).concept];
-  return suggestIdeasImpl(input.businessId, input.now ?? new Date(), input.count);
-}
-
 async function suggestIdeasImpl(businessId: string, now: Date, show: number): Promise<ConceptRow[]> {
   const ctx = await ideationContext(businessId, now, null, "suggest");
   const gen = await generateCandidates(ctx, LIMITS.candidatesPerSuggest);

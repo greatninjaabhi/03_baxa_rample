@@ -17,7 +17,8 @@ export async function GET(req: Request) {
     try {
       await completeConnection(businessId, user.id, code);
     } catch (e) {
-      target = "/marketing?error=" + encodeURIComponent(e instanceof UserError ? e.message : `Could not connect Instagram: ${String(e).slice(0, 200)}`);
+      if (!(e instanceof UserError)) console.error("[instagram] connect failed", e);
+      target = "/marketing?error=" + encodeURIComponent(e instanceof UserError ? e.message : "Could not connect Instagram. Please try again.");
     }
   }
   jar.delete("ig_state");

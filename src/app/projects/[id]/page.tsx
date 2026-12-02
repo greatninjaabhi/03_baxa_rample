@@ -12,7 +12,7 @@ import { latestFinalVideo } from "@/lib/server/pipeline/assemble";
 import { getProject, getScenes, latestVersion, type Version } from "@/lib/server/pipeline/storyboard";
 import { getAssets, getBusiness, getRegistry } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
-import { badgeClass, fmtDate, STATUS_LABEL, thumbUrl } from "@/lib/server/views";
+import { badgeClass, fmtDate, thumbUrl } from "@/lib/server/views";
 import { ProgressBar, Spinner, UpdatingNotice } from "@/components/Progress";
 import { Form } from "@/components/Form";
 import { AskRample } from "@/components/AskRample";

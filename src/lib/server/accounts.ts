@@ -1,7 +1,8 @@
 // Single-account mode: this version has exactly one login, which can use every
 // part of the app (business pages and the review/ops/registry tools). There is no
-// sign-up and there are no account types. The account row is created on first login.
-import { hashPassword, randomToken, sha256 } from "./crypto";
+// sign-up and there are no account types. The sign-in email and password come from
+// ACCOUNT_EMAIL and ACCOUNT_PASSWORD; the account row is created on first login.
+import { hashPassword, randomToken, sha256, safeEqual, verifyPassword } from "./crypto";
 import { maybe, newId, q, UserError } from "./db";
 import { audit } from "./audit";
 
@@ -10,13 +11,26 @@ export interface User {
   email: string;
 }
 
-export const ACCOUNT_EMAIL = "test@rample.ai";
-export const ACCOUNT_PASSWORD = "baxatest";
+/** Local development and tests only. Production refuses these (see accountCredentials). */
+const DEV_EMAIL = "test@rample.ai";
+const DEV_PASSWORD = "baxatest";
 
 const SESSION_DAYS = 14;
 
 export function normalizeEmail(e: string): string {
   return e.trim().toLowerCase();
+}
+
+/**
+ * The one account's sign-in. In production ACCOUNT_PASSWORD (12+ characters) is required:
+ * without it nobody can sign in, so a default password can never protect a live site.
+ */
+export function accountCredentials(env: NodeJS.ProcessEnv = process.env): { email: string; password: string } | null {
+  const email = normalizeEmail(env.ACCOUNT_EMAIL || DEV_EMAIL);
+  const password = env.ACCOUNT_PASSWORD ?? "";
+  if (password.length >= 12) return { email, password };
+  if (env.NODE_ENV === "production" && env.ALLOW_DEV_LOGIN !== "true") return null;
+  return { email, password: password || DEV_PASSWORD };
 }
 
 /** Creates an account with its business profile. Used for the fixed account and by tests and harnesses. */
@@ -31,33 +45,50 @@ export async function createUser(emailRaw: string, password: string): Promise<Us
   return { id, email };
 }
 
-/** Returns the fixed account, creating it (and its business profile) on first use. */
-async function ensureAccount(): Promise<string> {
-  const row = await maybe<{ id: string }>("SELECT id FROM users WHERE email = $1", [ACCOUNT_EMAIL]);
+/**
+ * Returns the one account, creating it (and its business profile) on first use. When
+ * ACCOUNT_EMAIL changes, the existing account is renamed, so its business and videos stay.
+ */
+async function ensureAccount(email: string, password: string): Promise<string> {
+  const row =
+    (await maybe<{ id: string; email: string; password_hash: string }>("SELECT id, email, password_hash FROM users WHERE email = $1", [email])) ??
+    (await maybe<{ id: string; email: string; password_hash: string }>("SELECT id, email, password_hash FROM users ORDER BY created_at LIMIT 1"));
   if (row) {
+    if (row.email !== email) await q("UPDATE users SET email = $2 WHERE id = $1", [row.id, email]);
+    if (!verifyPassword(password, row.password_hash)) {
+      // The password was changed: every session made with the old one ends.
+      await q("UPDATE users SET password_hash = $2 WHERE id = $1", [row.id, hashPassword(password)]);
+      await q("DELETE FROM sessions WHERE user_id = $1", [row.id]);
+    }
     const hasProfile = await maybe("SELECT id FROM business_profiles WHERE owner_user_id = $1", [row.id]);
     if (!hasProfile) await q("INSERT INTO business_profiles (id, owner_user_id) VALUES ($1,$2)", [newId("b_"), row.id]);
     return row.id;
   }
   try {
-    return (await createUser(ACCOUNT_EMAIL, ACCOUNT_PASSWORD)).id;
+    return (await createUser(email, password)).id;
   } catch (e) {
     // Two first logins at once: the other request created it.
-    const again = await maybe<{ id: string }>("SELECT id FROM users WHERE email = $1", [ACCOUNT_EMAIL]);
+    const again = await maybe<{ id: string }>("SELECT id FROM users WHERE email = $1", [email]);
     if (again) return again.id;
     throw e;
   }
 }
 
-/** Only the fixed account can sign in. */
+/** Only the configured account can sign in. Compared in constant time. */
 export async function login(emailRaw: string, password: string): Promise<string> {
-  if (normalizeEmail(emailRaw) !== ACCOUNT_EMAIL || password !== ACCOUNT_PASSWORD) throw new UserError("Email or password is incorrect.");
-  return createSession(await ensureAccount());
+  const creds = accountCredentials();
+  if (!creds) throw new UserError("Sign-in is not set up on this site yet: set ACCOUNT_PASSWORD (12 or more characters) in the hosting settings.");
+  const emailOk = safeEqual(sha256(normalizeEmail(emailRaw)), sha256(creds.email));
+  const passwordOk = safeEqual(sha256(password), sha256(creds.password));
+  if (!emailOk || !passwordOk) throw new UserError("Email or password is incorrect.");
+  return createSession(await ensureAccount(creds.email, creds.password));
 }
 
 export async function createSession(userId: string): Promise<string> {
   const token = randomToken();
-  await q("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2, now() + interval '" + SESSION_DAYS + " days')", [sha256(token), userId]);
+  await q("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + ($3 || ' days')::interval)", [sha256(token), userId, String(SESSION_DAYS)]);
+  // Expired sessions are cleared as new ones are made.
+  await q("DELETE FROM sessions WHERE expires_at < now()");
   return token;
 }
 

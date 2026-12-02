@@ -6,7 +6,6 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import type { ProbeResult } from "../../core/automation-rules";
-import { config } from "../config";
 
 function works(bin: string): boolean {
   try {
@@ -65,6 +64,16 @@ export function run(bin: string, args: string[], timeoutMs = 300_000): Promise<s
 
 export const ffmpeg = (args: string[], timeoutMs?: number) => run(ffmpegPath(), ["-hide_banner", "-loglevel", "error", "-y", ...args], timeoutMs);
 
+/**
+ * Input options for files people upload. A crafted "photo" or "song" can be a playlist
+ * (HLS, concat) that makes FFmpeg fetch internal URLs or read local files, so uploads are
+ * read from local files only, by the image and audio demuxers only.
+ */
+export const SAFE_INPUT = [
+  "-protocol_whitelist", "file",
+  "-format_whitelist", "image2,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,tiff_pipe,gif,mov,mp4,m4a,3gp,3g2,mj2,heif,mp3,wav,aac,flac,ogg",
+];
+
 export function tmpDir(prefix = "rample-"): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
@@ -72,7 +81,7 @@ export function tmpDir(prefix = "rample-"): string {
 export async function probe(file: string): Promise<ProbeResult & { raw?: unknown }> {
   const ffprobe = ffprobePath();
   if (!ffprobe) return probeWithFfmpeg(file);
-  const out = await run(ffprobe, ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", file]);
+  const out = await run(ffprobe, ["-v", "error", ...SAFE_INPUT, "-print_format", "json", "-show_streams", "-show_format", file]);
   const j = JSON.parse(out) as { streams?: { codec_type: string; width?: number; height?: number }[]; format?: { duration?: string } };
   const video = j.streams?.find((s) => s.codec_type === "video");
   const audio = j.streams?.find((s) => s.codec_type === "audio");
@@ -84,7 +93,7 @@ export async function probe(file: string): Promise<ProbeResult & { raw?: unknown
 export async function probeWithFfmpeg(file: string): Promise<ProbeResult> {
   const info = await new Promise<string>((resolve, reject) => {
     // With no output file ffmpeg exits non-zero after printing the input's details to stderr.
-    execFile(ffmpegPath(), ["-hide_banner", "-i", file], { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
+    execFile(ffmpegPath(), ["-hide_banner", ...SAFE_INPUT, "-i", file], { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
       const text = String(stderr);
       if (/Input #0/.test(text)) resolve(text);
       else reject(new Error(`ffmpeg could not read ${path.basename(file)}: ${text.split("\n").slice(-3).join(" ") || String(err)}`));
@@ -113,9 +122,9 @@ export async function makeDerivatives(input: string, outDir: string): Promise<{ 
   const crop = path.join(outDir, "crop.jpg");
   const thumb = path.join(outDir, "thumb.jpg");
   const tagJpeg = path.join(outDir, "tag.jpg");
-  await ffmpeg(["-i", input, "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920", "-frames:v", "1", "-q:v", "3", crop]);
-  await ffmpeg(["-i", input, "-vf", "scale=270:480:force_original_aspect_ratio=increase,crop=270:480", "-frames:v", "1", "-q:v", "5", thumb]);
-  await ffmpeg(["-i", input, "-vf", "scale='min(1024,iw)':-2", "-frames:v", "1", "-q:v", "4", tagJpeg]);
+  await ffmpeg([...SAFE_INPUT, "-i", input, "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920", "-frames:v", "1", "-q:v", "3", crop]);
+  await ffmpeg([...SAFE_INPUT, "-i", input, "-vf", "scale=270:480:force_original_aspect_ratio=increase,crop=270:480", "-frames:v", "1", "-q:v", "5", thumb]);
+  await ffmpeg([...SAFE_INPUT, "-i", input, "-vf", "scale='min(1024,iw)':-2", "-frames:v", "1", "-q:v", "4", tagJpeg]);
   return { crop, thumb, tagJpeg };
 }
 

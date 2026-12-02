@@ -27,7 +27,6 @@ export const REQUESTED_SHOTS: { area: Area; label: string; requiresConsentNote?:
 ];
 
 export const ANGLES = ["wide", "medium", "close_up", "over_the_shoulder", "from_behind", "overhead", "eye_level"] as const;
-export type Angle = (typeof ANGLES)[number];
 
 export const MOTION_TAGS = [
   "camera_push",
@@ -40,7 +39,6 @@ export const MOTION_TAGS = [
   "water_motion",
   "fabric_or_hair_motion",
 ] as const;
-export type MotionTag = (typeof MOTION_TAGS)[number];
 
 export const QUALITY_ISSUES = ["blurry", "dark", "overexposed", "cluttered", "low_resolution", "tilted", "watermark"] as const;
 
@@ -61,10 +59,8 @@ export const ROUTER_TAGS = [
 export type RouterTag = (typeof ROUTER_TAGS)[number];
 
 export const SHOT_TYPES = ["close_up", "over_the_shoulder", "from_behind", "wide", "detail", "medium", "product"] as const;
-export type ShotType = (typeof SHOT_TYPES)[number];
 
 export const SCENE_ROLES = ["hook", "showcase", "proof", "cta"] as const;
-export type SceneRole = (typeof SCENE_ROLES)[number];
 
 /** Every scene is an AI-animated clip. "end_card" is the closing call-to-action clip (logo and large text added in assembly). */
 export const TREATMENTS = ["animate", "end_card"] as const;

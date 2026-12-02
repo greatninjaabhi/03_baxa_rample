@@ -324,11 +324,6 @@ export function textWidth(text: string, font: FontId, fontSize: number): number 
   return em * fontSize;
 }
 
-/** About how many characters fit on a line (used for rough limits; wrapping measures real widths). */
-export function charsPerLine(box: Pick<TextBox, "fontSize" | "areaW" | "boxBorder"> & { font?: FontId }): number {
-  return Math.max(8, Math.floor((box.areaW - 2 * box.boxBorder) / (box.fontSize * FONT_METRICS[box.font ?? "classic"].avg)));
-}
-
 export function wrapText(text: string, maxChars: number): string[] {
   const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
   const lines: string[] = [];

@@ -715,11 +715,6 @@ export async function approveVersion(projectId: string, businessId: string, vers
   return one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [v.id]);
 }
 
-/** Used by automatic runs: build version 1 from a concept-derived brief. Throws ValidationFailure to skip the run. */
-export async function buildAutomaticVersion(projectId: string): Promise<Version> {
-  return generateStoryboard(projectId, "automation");
-}
-
 export { toDraft };
 
 /** One scene change from the advanced editor. Undefined fields stay as they are. */

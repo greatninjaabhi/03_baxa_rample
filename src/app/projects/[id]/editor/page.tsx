@@ -13,20 +13,19 @@ import { Submit } from "@/components/Submit";
 import { AskRample } from "@/components/AskRample";
 import { PausedNote, ProgressBar, UpdatingNotice } from "@/components/Progress";
 import { CaptionDesigner } from "@/components/CaptionDesigner";
-import { getBusiness } from "@/lib/server/repo";
+import { getAssets, getBusiness } from "@/lib/server/repo";
 import { photoEligibility } from "@/lib/core/automation-rules";
+import { countWords } from "@/lib/core/storyboard-rules";
 import { LIMITS } from "@/lib/core/vocab";
 import { requireUser } from "@/lib/server/auth";
 import { editorContext, redoCost, type PendingEdit } from "@/lib/server/pipeline/editor";
-import { getAssets } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
+import { fmtUsd } from "@/lib/server/usage";
 import { thumbUrl } from "@/lib/server/views";
 
 export const maxDuration = 300;
 
 const ROLE_LABEL: Record<string, string> = { hook: "Hook", showcase: "Showcase", proof: "Proof", cta: "Call to action" };
-const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
-const usd = (n: number) => `$${n.toFixed(2)}`;
 const label = (x: string) => x.replace(/_/g, " ");
 
 /**
@@ -47,7 +46,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
   const costs = new Map(await Promise.all(scenes.map(async (s) => [s.scene_order, await redoCost(s)] as const)));
   const pending = p.pending_edit as unknown as PendingEdit | null;
   const runtime = scenes.reduce((t, s) => t + Number(s.duration_s), 0);
-  const totalWords = scenes.reduce((t, s) => t + words(s.voiceover), 0);
+  const totalWords = scenes.reduce((t, s) => t + countWords(s.voiceover), 0);
   const fits = Math.ceil(Math.max(0, runtime - 0.5) * LIMITS.voiceoverWordsPerSecond);
   const off = Boolean(locked);
   const biz = await getBusiness(businessId);
@@ -201,8 +200,8 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
                       <input type="hidden" name="project_id" value={id} />
                       <input type="hidden" name="scene_order" value={s.scene_order} />
                       <input type="hidden" name="op" value="redo" />
-                      <Submit className="outline sm" disabled={off} confirm={`Re-animate scene ${s.scene_order} for a fresh take? About ${usd(cost)}; every other scene is reused.`}><Icon name="refresh" size="sm" /> Redo this scene</Submit>
-                      <span className="small muted">about {usd(cost)}</span>
+                      <Submit className="outline sm" disabled={off} confirm={`Re-animate scene ${s.scene_order} for a fresh take? About ${fmtUsd(cost)}; every other scene is reused.`}><Icon name="refresh" size="sm" /> Redo this scene</Submit>
+                      <span className="small muted">about {fmtUsd(cost)}</span>
                     </Form>
                     <details>
                       <summary className="small">Replace this scene…</summary>
@@ -219,7 +218,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
                             <option value="">Keep the same photo</option>
                             {usable.filter((a) => a.id !== s.background_asset_id).map((a) => <option key={a.id} value={a.id}>{label(a.area ?? "photo")}: {a.subject || a.id}</option>)}
                           </select>
-                          <div className="row"><Submit className="primary sm" confirm={`Replace scene ${s.scene_order}? It is re-animated (about ${usd(cost)}); every other scene is reused.`}>Replace scene</Submit></div>
+                          <div className="row"><Submit className="primary sm" confirm={`Replace scene ${s.scene_order}? It is re-animated (about ${fmtUsd(cost)}); every other scene is reused.`}>Replace scene</Submit></div>
                         </fieldset>
                       </Form>
                     </details>

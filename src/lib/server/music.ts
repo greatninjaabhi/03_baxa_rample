@@ -15,7 +15,7 @@ import {
 import { audit } from "./audit";
 import { config } from "./config";
 import { json, maybe, newId, one, q, UserError } from "./db";
-import { ffmpeg, probe, tmpDir } from "./media/ffmpeg";
+import { ffmpeg, probe, SAFE_INPUT, tmpDir } from "./media/ffmpeg";
 import { getPath, hasKey, pikaRequest } from "./providers";
 import { localPath, putFile, readFile, removeFile, signedUrl } from "./storage";
 
@@ -323,7 +323,7 @@ export async function finishUpload(input: { businessId: string; actor: string; u
     }
     const out = path.join(dir, "track.mp3");
     try {
-      await ffmpeg(["-i", raw, "-vn", "-t", String(MAX_TRACK_S), "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "160k", out]);
+      await ffmpeg([...SAFE_INPUT, "-i", raw, "-vn", "-t", String(MAX_TRACK_S), "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "160k", out]);
     } catch {
       throw new UserError("That file is not audio Rample can read. Try an MP3, M4A or WAV file.");
     }

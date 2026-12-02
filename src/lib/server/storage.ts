@@ -181,7 +181,3 @@ export async function fileExists(p: string): Promise<boolean> {
   const res = await fetch(`${sb.url}/storage/v1/object/authenticated/${sb.bucket}/${rel}`, { method: "HEAD", headers: { apikey: sb.key, Authorization: `Bearer ${sb.key}` } }).catch(() => null);
   return Boolean(res?.ok);
 }
-
-export function absoluteUrl(relative: string): string {
-  return `${config.appUrl}${relative}`;
-}

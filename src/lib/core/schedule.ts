@@ -11,7 +11,6 @@ export interface PostSlot {
   time: string;
 }
 
-export const DEFAULT_TIMEZONE = "America/Chicago";
 /** Start a run this long before its slot until there are 10 completed runs to measure (AM4-7). */
 export const DEFAULT_LEAD_HOURS = 6;
 /** A late video still posts if it is ready within this window after its slot. */

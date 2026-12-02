@@ -106,16 +106,6 @@ export async function getPins(): Promise<{ shot_type: string; model_id: string; 
   return q("SELECT shot_type, model_id, fallback_model_id FROM model_pins");
 }
 
-export async function creditsUsedThisMonth(businessId: string, now = new Date()): Promise<number> {
-  const row = await maybe<{ credits_used: number }>("SELECT credits_used FROM budget_ledger WHERE business_id = $1 AND month = $2", [businessId, monthKey(now)]);
-  return Number(row?.credits_used ?? 0);
-}
-
-export async function budgetRemaining(businessId: string, now = new Date()): Promise<number> {
-  const b = await getBusiness(businessId);
-  return Math.round((Number(b.monthly_credit_budget) - (await creditsUsedThisMonth(businessId, now))) * 100) / 100;
-}
-
 /** Records spend in the monthly ledger (the budget resets each calendar month). */
 export async function addSpend(businessId: string, credits: number, now = new Date()): Promise<void> {
   if (!credits) return;

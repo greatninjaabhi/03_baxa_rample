@@ -30,11 +30,6 @@ export const VOICE_STYLE_LABEL: Record<VoiceStyle, { label: string; hint: string
   excited: { label: "Excited", hint: "Big energy, hype" },
 };
 export const VOICE_STYLE_ORDER: VoiceStyle[] = ["natural", "friendly", "warm", "calm", "soothing", "professional", "energetic", "excited"];
-export const VOICE_SPEEDS = [
-  { value: 0.9, label: "Slower" },
-  { value: 1, label: "Normal" },
-  { value: 1.1, label: "Faster" },
-] as const;
 
 /** One video's voice: any field left null follows the business voice. */
 export interface VideoVoiceChoice {
