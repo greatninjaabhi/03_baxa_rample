@@ -177,6 +177,20 @@ export const EditPlanSchema = z.object({
       uppercase: z.boolean().nullable().optional(),
     })
     .nullable(),
+  /** Music changes. Only what the owner asked about is set; null leaves it as it is. */
+  music: z
+    .object({
+      /** auto: Rample picks for the mood; track: the track in track_id; none: no music. */
+      mode: z.enum(["auto", "track", "none"]).nullable(),
+      mood: z.enum(["upbeat", "chill", "warm", "cinematic", "energetic", "elegant", "playful"]).nullable(),
+      track_id: z.string().nullable(),
+      volume: z.enum(["quiet", "medium", "loud"]).nullable(),
+      duck: z.boolean().nullable(),
+      /** Compose a brand-new track for this video with AI. */
+      new_track: z.boolean().nullable(),
+    })
+    .nullable()
+    .optional(),
   scenes: z.array(EditPlanSceneSchema),
 });
 export type EditPlan = z.infer<typeof EditPlanSchema>;

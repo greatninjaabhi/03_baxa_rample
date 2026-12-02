@@ -321,6 +321,21 @@ export const mockAi: Ai = {
       plan.scenes.push({ scene_order: n, voiceover: null, on_screen_text: null, duration_s: null, new_description: null, background_asset_id: null, redo: true });
       done.push(`Scene ${n} will be animated again.`);
     }
+    // Music: mood, volume, none, a new track, or one of the owner's tracks by name.
+    if (/music|song|track|soundtrack/.test(t)) {
+      const m: NonNullable<EditPlan["music"]> = { mode: null, mood: null, track_id: null, volume: null, duck: null, new_track: null };
+      if (/no music|without music|remove the music|turn off the music|music off/.test(t)) m.mode = "none";
+      for (const [re, mood] of [[/calm|chill|relax|mellow|softer music/, "chill"], [/upbeat|happy|bright/, "upbeat"], [/warm|cozy|acoustic/, "warm"], [/epic|cinematic|dramatic/, "cinematic"], [/energetic|faster|hype/, "energetic"], [/elegant|classy|piano/, "elegant"], [/playful|fun/, "playful"]] as [RegExp, NonNullable<EditPlan["music"]>["mood"]][]) if (re.test(t)) { m.mood = mood; break; }
+      if (/louder music|music louder|turn up the music/.test(t)) m.volume = "loud";
+      if (/quieter music|music quieter|lower the music|turn down the music|music softer/.test(t)) m.volume = "quiet";
+      if (/new (music|song|track)|different (music|song|track)|make (a|me a) (song|track)/.test(t)) m.new_track = true;
+      const byName = video.music?.tracks.find((x) => t.includes(x.title.toLowerCase()));
+      if (byName && m.mode !== "none") (m.mode = "track"), (m.track_id = byName.track_id);
+      if (Object.values(m).some((v) => v !== null)) {
+        plan.music = m;
+        done.push(m.mode === "none" ? "The music will be removed." : m.new_track ? "Rample will make a new track for this video." : byName ? `The music will be “${byName.title}”.` : "The music will change the way you asked.");
+      }
+    }
     if (/voice/.test(t) && /(male|female|different voice|another voice)/.test(t)) plan.cannot_do = "The voice itself is chosen in your business profile.";
     plan.summary = done.join(" ") || "Nothing to change.";
     return plan;

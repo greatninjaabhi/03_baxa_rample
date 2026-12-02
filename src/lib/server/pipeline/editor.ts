@@ -20,6 +20,8 @@ import { businessContext, eligibleAssetSummaries } from "./context";
 import { startRender } from "./render";
 import { changesPicture, editRenderedVersion, getProject, getScenes, latestVersion, type EditorSceneChange, type Project, type SceneRow, type Version } from "./storyboard";
 import { editCaption } from "./feedback";
+import { normalizeVideoMusic, type Mood, type VideoMusic } from "../../core/music";
+import { listTracks, startComposition } from "../music";
 
 export interface EditorContext {
   p: Project;
@@ -61,12 +63,14 @@ export interface EditorChange {
   voiceMode?: VoiceMode;
   style?: Partial<CaptionStyle>;
   caption?: { caption: string; hashtags: string };
+  /** This video's music choice (null: follow the business settings), and/or a new AI track to compose. */
+  music?: { set?: VideoMusic | null; compose?: Mood | null };
   note: string;
 }
 
 export interface EditorResult {
   /** What happens next: nothing to do, saved only, re-assembly only, or some scenes re-animate. */
-  kind: "none" | "saved" | "reassemble" | "render";
+  kind: "none" | "saved" | "reassemble" | "render" | "composing";
   rerender: number[];
   /** For the action: re-assemble in the background after answering. */
   reassemble?: { versionId: string; style: CaptionStyle };
@@ -112,6 +116,16 @@ export async function applyEditorChange(projectId: string, businessId: string, a
     await q("UPDATE storyboard_versions SET caption = $2, hashtags = $3 WHERE id = $1", [base.id, change.caption.caption.slice(0, 2200), json(change.caption.hashtags.split(/[\s,]+/).filter(Boolean).map((h) => h.replace(/^#*/, "#")).slice(0, 10))]);
     captionChanged = true;
   }
+  // Music: a new choice re-assembles; a new AI track is composed first and applied when it is ready.
+  const currentMusic = normalizeVideoMusic(ctx.p.music);
+  const nextMusic = change.music && change.music.set !== undefined ? change.music.set : currentMusic;
+  const musicChanged = JSON.stringify(nextMusic ?? null) !== JSON.stringify(currentMusic ?? null);
+  if (musicChanged) await q("UPDATE projects SET music = $2, updated_at = now() WHERE id = $1", [projectId, nextMusic ? json(nextMusic) : null]);
+  let composing = false;
+  if (change.music?.compose) {
+    await startComposition({ businessId, projectId, mood: change.music.compose, durationS: ctx.scenes.reduce((t, s) => t + Number(s.duration_s), 0), applyOnReady: true, fresh: true, actor });
+    composing = true;
+  }
   if (modeChanged) await q("UPDATE projects SET voice_mode = $2, updated_at = now() WHERE id = $1", [projectId, change.voiceMode]);
   if (styleChanged) await q("UPDATE projects SET text_style = $2, updated_at = now() WHERE id = $1", [projectId, json(style)]);
   if (scenes.length) {
@@ -120,11 +134,12 @@ export async function applyEditorChange(projectId: string, businessId: string, a
     await startRender(version.id, actor);
     return { kind: "render", rerender };
   }
-  if (styleChanged || modeChanged) {
+  if (styleChanged || modeChanged || (musicChanged && !composing)) {
     await q("UPDATE projects SET status = 'assembling', updated_at = now() WHERE id = $1", [projectId]);
     await audit(actor, "editor.reassemble", "project", projectId, { style: styleChanged ? style : undefined, voiceMode: modeChanged ? change.voiceMode : undefined });
     return { kind: "reassemble", rerender: [], reassemble: { versionId: base.id, style: style ?? ctx.style } };
   }
+  if (composing) return { kind: "composing", rerender: [] };
   return { kind: captionChanged ? "saved" : "none", rerender: [] };
 }
 
@@ -166,6 +181,10 @@ export async function planEdit(projectId: string, businessId: string, actor: str
       caption: fv.caption,
       hashtags: fv.hashtags,
       text_style: ctx.style as unknown as Record<string, unknown>,
+      music: {
+        current: (fv.music_used as Record<string, unknown> | null) ?? null,
+        tracks: (await listTracks(businessId, { projectId })).filter((t) => t.status === "ready").map((t) => ({ track_id: t.id, title: t.title, mood: t.mood, kind: t.group })),
+      },
       scenes: ctx.scenes.map((s) => ({ scene_order: s.scene_order, role: s.role, duration_s: Number(s.duration_s), voiceover: s.voiceover, on_screen_text: s.on_screen_text, description: s.motion_prompt, background_asset_id: s.background_asset_id })),
     },
   });
@@ -203,6 +222,7 @@ export async function applyPendingEdit(projectId: string, businessId: string, ac
     voiceMode: plan.voice_mode ?? undefined,
     style: style && Object.keys(style).length ? (style as EditorChange["style"]) : undefined,
     caption: plan.caption !== null || plan.hashtags !== null ? { caption: plan.caption ?? fv?.caption ?? "", hashtags: (plan.hashtags ?? fv?.hashtags ?? []).join(" ") } : undefined,
+    music: musicFromPlan(plan, p),
     scenes: plan.scenes.map((c) => ({
       scene_order: c.scene_order,
       voiceover: c.voiceover ?? undefined,
@@ -215,6 +235,26 @@ export async function applyPendingEdit(projectId: string, businessId: string, ac
   });
   await q("UPDATE projects SET pending_edit = NULL WHERE id = $1", [projectId]);
   return r;
+}
+
+/** The plan's music fields applied over this video's current music choice. */
+export function musicFromPlan(plan: EditPlan, p: { music: Record<string, unknown> | null }): EditorChange["music"] {
+  const m = plan.music;
+  if (!m) return undefined;
+  const cur: VideoMusic = normalizeVideoMusic(p.music) ?? { mode: "auto", mood: null, track_id: null, volume: null, fade_in: null, fade_out: null, duck: null };
+  const mode = m.mode ?? (m.mood && cur.mode !== "none" ? "auto" : cur.mode);
+  const set: VideoMusic = {
+    ...cur,
+    mode,
+    mood: m.mood ?? cur.mood,
+    // A track only matters while the video plays a chosen track.
+    track_id: mode === "track" ? (m.track_id ?? cur.track_id) : null,
+    volume: m.volume ?? cur.volume,
+    duck: m.duck ?? cur.duck,
+  };
+  if (set.mode === "track" && !set.track_id) set.mode = "auto";
+  const compose = m.new_track ? (set.mood ?? "upbeat") : null;
+  return { set: normalizeVideoMusic(set), compose };
 }
 
 export async function discardPendingEdit(projectId: string, businessId: string): Promise<void> {

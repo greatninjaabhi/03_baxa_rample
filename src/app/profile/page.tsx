@@ -1,3 +1,4 @@
+import { MusicSettingsCard } from "@/components/MusicSettingsCard";
 import Link from "next/link";
 import { CaptionDesigner } from "@/components/CaptionDesigner";
 import { ServicesEditor } from "@/components/ServicesEditor";
@@ -163,6 +164,8 @@ export default async function MyBusiness({ searchParams }: { searchParams: Promi
     </Form>
   );
 
+  const musicCard = <MusicSettingsCard key="music" businessId={businessId} back="/profile#music" />;
+
   const look = (
     <details className="more" id="look" key="look">
       <summary>Captions &amp; voice <span className="muted">Optional: Instagram captions, the voice</span></summary>
@@ -251,13 +254,14 @@ export default async function MyBusiness({ searchParams }: { searchParams: Promi
                 </li>
               ))}
               <li><Link href="#video-text" className="optional"><span className="dotmark">–</span>Caption style (optional)</Link></li>
+              <li><Link href="#music" className="optional"><span className="dotmark">–</span>Music (optional)</Link></li>
               <li><Link href="#look" className="optional"><span className="dotmark">–</span>Instagram captions &amp; voice (optional)</Link></li>
               <li><Link href="/calendar" className="optional"><span className="dotmark">–</span>Holidays &amp; events (optional)</Link></li>
             </ul>
           </div>
         </aside>
         <div>
-          {b.name ? [deals, captions, basics, look] : [basics, deals, captions, look]}
+          {b.name ? [deals, captions, musicCard, basics, look] : [basics, deals, captions, musicCard, look]}
         </div>
       </div>
     </Page>

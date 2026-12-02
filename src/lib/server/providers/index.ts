@@ -103,6 +103,12 @@ async function call(provider: string, method: string, p: string, body?: unknown,
   return { ok: res.ok, status: res.status, json };
 }
 
+/** A plain call to the Pika API (music composition and other non-video operations). */
+export async function pikaRequest(method: string, path: string, body?: unknown, idempotencyKey?: string) {
+  if (!hasKey("pika")) throw new Error("PIKA_API_KEY is not set");
+  return call("pika", method, path, body, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {});
+}
+
 /** The provider answered and turned the submit down (out of credits, bad key, model blocked, queue full...). */
 export class SubmitRefused extends Error {}
 

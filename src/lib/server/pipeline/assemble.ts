@@ -1,5 +1,6 @@
 // Assembly orchestration and delivery (v3 FR-23, FR-24, FR-29, FR-32, FR-31.18, FR-31.22;
 // v4 AM4-1, AM4-6, AM4-7, AM4-8, AM4-11, AM4-13).
+import { ensureVideoMusic, musicForVideo, waitingForMusic, type TrackRow } from "../music";
 import fs from "node:fs";
 import path from "node:path";
 import { postingDecision, technicalCheck } from "../../core/automation-rules";
@@ -48,6 +49,7 @@ export interface FinalVideo {
   voice_confirmed_by: string | null;
   text_mode_used: string | null;
   caption_style_used: CaptionStyle | null;
+  music_used: Record<string, unknown> | null;
   qa_verdict: "pass" | "borderline" | "fail" | "error" | "skipped" | null;
   qa_detail: string | null;
   revision: number;
@@ -83,7 +85,14 @@ export async function advanceVersions(now = new Date()): Promise<number> {
     const scenes = await getScenes(v.id);
     const inFlight = scenes.some((s) => s.render_status === "queued" || s.render_status === "rendering" || s.render_status === "pending");
     const stuck = scenes.filter((s) => s.render_status === "needs_review" || s.render_status === "failed");
-    if (inFlight) continue;
+    const proj = await one<Project>("SELECT * FROM projects WHERE id = $1", [v.project_id]);
+    if (inFlight) {
+      // Compose the video's music while its scenes are animated, so it is usually ready with the clips.
+      await ensureVideoMusic(proj, v.music_mood, scenes.reduce((t, s) => t + Number(s.duration_s), 0)).catch((e) => console.warn("[music]", String(e)));
+      continue;
+    }
+    // Clips are done; give a composed track a few minutes to finish before using the library instead.
+    if (!stuck.length && (await waitingForMusic(proj, v.music_mood, now))) continue;
     if (stuck.length && v.run_outcome === "cancelled") {
       // AM4-1: Off cancelled the queued jobs; this video is stopped, not a Review-tab problem.
       await q("UPDATE storyboard_versions SET state = 'failed', failure_reason = 'Automatic Mode was turned off' WHERE id = $1", [v.id]);
@@ -202,6 +211,7 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
      VALUES ($1,$2,$3,$4,$5,'running',$6,$7,$8,$9,$10,$11,$12,$13)`,
     [fvId, p.id, versionId, planned, attempt, v.caption, json(v.hashtags), style.text_mode, json(style), v.qa_verdict ?? "skipped", v.qa_detail, revision, voiceMode],
   );
+  try {
   let voiced: VoicedScene[] = [];
   let videoVoice: VideoVoice | null = null;
   let voiceStatus: VoiceStatus;
@@ -234,6 +244,8 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
     }),
   );
   const logo = b.logo_path ? await localPath(b.logo_path).catch(() => null) : null;
+  const music = await musicForVideo(p, v.music_mood);
+  await q("UPDATE final_videos SET music_used = $2 WHERE id = $1", [fvId, json({ ...music.used, ...music.mix })]);
   const scenesWithText = scenes.filter((s) => s.voiceover.trim()).length;
   const voiceCheck = { scenesWithText, scenesWithAudio: videoVoice ? (videoVoice.localFile ? scenesWithText : 0) : aScenes.filter((s) => s.voiceover.trim() && s.voiceoverFile).length };
   const voiceTrack = videoVoice?.localFile ? { file: videoVoice.localFile, startS: VOICE_LEAD_S } : null;
@@ -256,7 +268,8 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
       const { renderId } = await assembleWithShotstack({
         scenes: withUrls,
         logoUrl: b.logo_path ? (await createPublicLink(b.logo_path, 6 * 3600)).url : null,
-        musicUrl: (process.env.MUSIC_URL ?? process.env.MUSIC_TRACKS ?? "").split(",")[0]?.trim() || null,
+        musicUrl: music.url ?? (music.storagePath ? (await createPublicLink(music.storagePath, 6 * 3600)).url : null),
+        musicMix: music.mix,
         overlays,
         voiceTrackUrl: videoVoice?.storagePath ? { url: (await createPublicLink(videoVoice.storagePath, 6 * 3600)).url, startS: VOICE_LEAD_S } : null,
       });
@@ -271,7 +284,7 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
   let check: { passed: boolean; failures: string[] };
   try {
     const out = path.join(dir, "final.mp4");
-    await assembleWithFfmpeg({ scenes: aScenes, logoFile: logo, musicMood: v.music_mood, outFile: out, overlays, voiceTrack });
+    await assembleWithFfmpeg({ scenes: aScenes, logoFile: logo, music: { file: music.file, mix: music.mix }, outFile: out, overlays, voiceTrack });
     check = await storeAndProbe(fvId, out, dir, p, planned, voiceCheck);
   } catch (e) {
     const failure = `assembly error: ${String(e).slice(0, 300)}`;
@@ -281,6 +294,12 @@ export async function assembleVersion(versionId: string, attempt = 1, opts: { st
     fs.rmSync(dir, { recursive: true, force: true });
   }
   return afterTechnicalCheck(fvId, check, attempt, now);
+  } catch (err) {
+    // Anything that stops the assembly early (a missing clip, a voice error) must not leave
+    // this video "running" forever, which would keep the editor locked.
+    await q("UPDATE final_videos SET assembly_status = 'failed', technical_check_detail = $2 WHERE id = $1 AND assembly_status = 'running'", [fvId, json({ failures: [`assembly error: ${String(err).slice(0, 300)}`] })]);
+    throw err;
+  }
 }
 
 async function storeAndProbe(fvId: string, file: string, dir: string, p: Project, planned: number, voice: { scenesWithText: number; scenesWithAudio: number }): Promise<{ passed: boolean; failures: string[] }> {
@@ -435,6 +454,11 @@ export async function latestFinalVideo(projectId: string): Promise<FinalVideo | 
   return maybe<FinalVideo>("SELECT * FROM final_videos WHERE project_id = $1 ORDER BY created_at DESC, revision DESC LIMIT 1", [projectId]);
 }
 
+/** The newest video that was actually made (a failed re-assembly after it does not count). */
+export async function latestMadeVideo(projectId: string): Promise<FinalVideo | null> {
+  return maybe<FinalVideo>("SELECT * FROM final_videos WHERE project_id = $1 AND file_path IS NOT NULL ORDER BY created_at DESC, revision DESC LIMIT 1", [projectId]);
+}
+
 export async function recordExport(fvId: string, actor: string): Promise<void> {
   await q("UPDATE final_videos SET export_count = export_count + 1 WHERE id = $1", [fvId]);
   await audit(actor, "video.exported", "final_video", fvId);
@@ -443,7 +467,7 @@ export async function recordExport(fvId: string, actor: string): Promise<void> {
 async function reassemblable(projectId: string, businessId: string) {
   const p = await one<Project>("SELECT * FROM projects WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL", [projectId, businessId]).catch(() => null);
   if (!p) throw new UserError("Project not found.");
-  const fv = await latestFinalVideo(projectId);
+  const fv = await latestMadeVideo(projectId);
   if (!fv || !fv.file_path) throw new UserError("There is no finished video to change yet.");
   if (fv.publish_state === "posted") throw new UserError("This video is already posted.");
   const scenes = await getScenes(fv.storyboard_version_id);
@@ -463,6 +487,36 @@ export async function restyleVideo(projectId: string, businessId: string, actor:
   await q("UPDATE projects SET text_style = $2 WHERE id = $1", [projectId, json(style)]);
   await audit(actor, "video.restyled", "project", projectId, { style });
   return assembleVersion(fv.storyboard_version_id, 1, { style, reason: "restyle" });
+}
+
+/**
+ * New music for a finished video (a track, a mood, no music, or the mix). Only the
+ * sound changes: the clips, voiceover and words are reused, so no scene is re-made.
+ */
+export async function remixMusic(projectId: string, businessId: string, actor: string, music: Record<string, unknown> | null): Promise<FinalVideo> {
+  const { fv } = await reassemblable(projectId, businessId);
+  await q("UPDATE projects SET music = $2 WHERE id = $1", [projectId, music ? json(music) : null]);
+  await audit(actor, "video.music_changed", "project", projectId, { music });
+  const style = fv.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : undefined;
+  return assembleVersion(fv.storyboard_version_id, 1, { style, reason: "music" });
+}
+
+/** A composed track that was made for a finished video replaces its music as soon as it is ready. */
+export async function applyComposedTrack(row: TrackRow): Promise<void> {
+  if (!row.project_id) return;
+  const p = await maybe<Project>("SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL", [row.project_id]);
+  const fv = p ? await latestMadeVideo(p.id) : null;
+  if (!p || !fv?.file_path || fv.publish_state === "posted") return;
+  if (["rendering", "assembling", "qa"].includes(p.status) || !(await lockProject(p.id))) {
+    // Busy right now: keep the track chosen so the next assembly uses it.
+    await q("UPDATE projects SET music = $2 WHERE id = $1", [p.id, json({ ...(p.music ?? {}), mode: "track", track_id: row.id })]);
+    return;
+  }
+  try {
+    await remixMusic(p.id, p.business_id, "music", { ...(p.music ?? {}), mode: "track", track_id: row.id });
+  } finally {
+    await unlockProject(p.id);
+  }
 }
 
 /** AM4-6: "Retry voiceover" re-synthesizes the failed lines and re-assembles; clips are reused. */

@@ -46,6 +46,7 @@ export interface Project {
   voice_mode: VoiceMode | null;
   /** Text style chosen for this video (restyle or advanced editor); null follows the business style. */
   text_style: Record<string, unknown> | null;
+  music: Record<string, unknown> | null;
   /** "Ask Rample": a planned change waiting for the owner's OK. */
   pending_edit: Record<string, unknown> | null;
   idea_context: { why?: string | null; rationale?: string | null; calendar?: { id: string; name?: string } | null; score?: number; breakdown?: Record<string, unknown>; post_date?: string };

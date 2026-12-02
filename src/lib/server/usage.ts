@@ -158,7 +158,8 @@ export async function projectCosts(projectIds: string[]): Promise<Map<string, Pr
   // so unchosen candidates do not distort it (AM4-17).
   const rows = await q<{ project_id: string; video: string; claude: string; voice: string }>(
     `SELECT p.id AS project_id,
-       (SELECT COALESCE(SUM(r.credits_used), 0) FROM render_jobs r WHERE r.project_id = p.id AND r.status = 'succeeded') AS video,
+       (SELECT COALESCE(SUM(r.credits_used), 0) FROM render_jobs r WHERE r.project_id = p.id AND r.status = 'succeeded')
+       + (SELECT COALESCE(SUM(m.cost_usd), 0) FROM music_tracks m WHERE m.project_id = p.id AND m.source = 'generated') AS video,
        (SELECT COALESCE(SUM(u.cost_usd), 0) FROM api_usage u WHERE u.project_id = p.id AND u.service <> 'elevenlabs')
        + COALESCE((SELECT (SELECT SUM(u.cost_usd) FROM api_usage u WHERE u.usage_group = c.usage_group AND u.service <> 'elevenlabs')
                           / NULLIF((SELECT COUNT(*) FROM concepts c2 WHERE c2.usage_group = c.usage_group AND (c2.selected OR c2.shown)), 0)

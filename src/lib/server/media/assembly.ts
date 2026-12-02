@@ -2,6 +2,7 @@
 // captions, overlays, and logo in 9:16 at 1080x1920. Text, prices, and logos
 // are added only here, never by a video model. Shotstack is used when a key is
 // configured; otherwise the built-in FFmpeg assembler runs (also in mock mode).
+import { musicFilter, VOLUME_GAIN, type MusicMix } from "../../core/music";
 import fs from "node:fs";
 import path from "node:path";
 import { FONT_FAMILY, fontFile, FRAME, type Animation, type FontId, type TextBox, type TextRole } from "../../core/caption-style";
@@ -48,7 +49,10 @@ export type Overlay = DrawText;
 export interface AssemblyInput {
   scenes: AssemblyScene[];
   logoFile: string | null;
-  musicMood: string;
+  /** Legacy: pick a MUSIC_TRACKS entry by mood. Used only when `music` is not given. */
+  musicMood?: string;
+  /** The music bed: a file (or URL) and how it is mixed. null file means no music. */
+  music?: { file: string | null; mix: MusicMix } | null;
   outFile: string;
   /** Captions and details: a layer on top of the animated clips, never part of them. */
   overlays: Overlay[];
@@ -131,7 +135,12 @@ async function renderSegment(dir: string, scene: AssemblyScene, logoFile: string
   return out;
 }
 
-function musicSource(mood: string, total: number): string[] {
+function musicSource(input: AssemblyInput, total: number): string[] {
+  if (input.music !== undefined) {
+    if (input.music?.file) return ["-stream_loop", "-1", "-i", input.music.file];
+    return ["-f", "lavfi", "-t", String(total), "-i", "anullsrc=r=44100:cl=stereo"];
+  }
+  const mood = input.musicMood ?? "";
   const tracks = (process.env.MUSIC_TRACKS ?? process.env.MUSIC_URL ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (tracks.length) {
     let h = 0;
@@ -154,14 +163,15 @@ export async function assembleWithFfmpeg(input: AssemblyInput): Promise<void> {
     await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", video]);
     const total = input.scenes.reduce((s, x) => s + x.durationS, 0);
 
-    const args = ["-i", video, ...musicSource(input.musicMood, total)];
+    const args = ["-i", video, ...musicSource(input, total)];
+    const mix: MusicMix = input.music?.mix ?? { volume: "medium", fade_in: true, fade_out: true, duck: true };
     // Captions and details are drawn here, once, over the whole video: they sit on top of the
     // animated clips (which never contain them), so text and voice edits never re-animate a scene.
     const drawn = overlayFilters(dir, input.overlays, total);
     // AM4-13 audio mix: each voiceover clip is normalized to a target loudness, and the
     // music is ducked under speech, instead of fixed gains. Voice lines fit their scene
     // (the voice service checks it), so nothing is trimmed mid-word.
-    const filters = [`[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.55,afade=t=in:d=0.5,afade=t=out:st=${Math.max(0, total - 1)}:d=1,atrim=duration=${total}[m]`];
+    const filters = [`[1:a]${musicFilter(mix, total)}[m]`];
     const voiceLabels: string[] = [];
     let start = 0;
     let idx = 2;
@@ -194,10 +204,13 @@ export async function assembleWithFfmpeg(input: AssemblyInput): Promise<void> {
         const right = Array.from({ length: n }, (_, i) => `c${i * 2 + 1}`).join("+");
         filters.push(`${voiceLabels.join("")}amerge=inputs=${n},pan=stereo|c0=${left}|c1=${right},atrim=duration=${total}[vb]`);
       }
-      filters.push("[vb]asplit=2[vmix][vkey]");
       filters.push("[m]apad[mp]");
-      filters.push("[mp][vkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[duck]");
-      filters.push(`[duck][vmix]amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3,atrim=duration=${total}[a]`);
+      if (mix.duck) {
+        // The music drops while someone speaks and comes back up in the pauses.
+        filters.push("[vb]asplit=2[vmix][vkey]");
+        filters.push("[mp][vkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[duck]");
+        filters.push(`[duck][vmix]amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3,atrim=duration=${total}[a]`);
+      } else filters.push(`[mp][vb]amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3,atrim=duration=${total}[a]`);
     }
     const video_out = drawn.length ? ["-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"] : ["-map", "0:v", "-c:v", "copy"];
     if (drawn.length) filters.push(`[0:v]${[...drawn, "format=yuv420p"].join(",")}[vout]`);
@@ -241,11 +254,21 @@ function shotstackText(p: TextPiece): object {
   return { asset: { type: "html", html, css, width: p.areaW, height, position: "center" }, start: p.startS, length: Math.max(0.05, p.endS - p.startS), position: "center", offset: { x: Math.round(cx * 1000) / 1000, y: Math.round(cy * 1000) / 1000 }, ...(transition ? { transition } : {}) };
 }
 
+/** Shotstack's soundtrack: volume and fades from the music mix (Shotstack cannot duck under the voice). */
+function shotstackSoundtrack(src: string, mix: MusicMix | null): object {
+  const m = mix ?? { volume: "medium", fade_in: true, fade_out: true, duck: true };
+  const effect = m.fade_in && m.fade_out ? "fadeInFadeOut" : m.fade_in ? "fadeIn" : m.fade_out ? "fadeOut" : undefined;
+  // Shotstack has no ducking, so the music sits a little lower when it should duck.
+  const volume = Math.round(VOLUME_GAIN[m.volume] * (m.duck ? 0.8 : 1) * 100) / 100;
+  return { src, volume, ...(effect ? { effect } : {}) };
+}
+
 /** Shotstack assembly (when SHOTSTACK_API_KEY is set). Assets are passed as short-lived public URLs. */
 export async function assembleWithShotstack(input: {
   scenes: (AssemblyScene & { clipUrl: string | null; photoUrl: string; voiceoverUrl: string | null })[];
   logoUrl: string | null;
   musicUrl: string | null;
+  musicMix?: MusicMix | null;
   overlays: Overlay[];
   voiceTrackUrl?: { url: string; startS: number } | null;
 }): Promise<{ renderId: string }> {
@@ -273,7 +296,7 @@ export async function assembleWithShotstack(input: {
   }
   tracks.push({ clips: voice }, { clips: media });
   const body = {
-    timeline: { fonts: fontsUsed.map((f) => ({ src: `${config.appUrl}/api/fonts/${fontFile(f)}` })), ...(input.musicUrl ? { soundtrack: { src: input.musicUrl, effect: "fadeInFadeOut", volume: 0.5 } } : {}), tracks: tracks.filter((t: any) => t.clips.length) },
+    timeline: { fonts: fontsUsed.map((f) => ({ src: `${config.appUrl}/api/fonts/${fontFile(f)}` })), ...(input.musicUrl ? { soundtrack: shotstackSoundtrack(input.musicUrl, input.musicMix ?? null) } : {}), tracks: tracks.filter((t: any) => t.clips.length) },
     output: { format: "mp4", size: { width: 1080, height: 1920 }, fps: FPS },
   };
   const res = await fetch(`${base}/render`, { method: "POST", headers: { "x-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body) });

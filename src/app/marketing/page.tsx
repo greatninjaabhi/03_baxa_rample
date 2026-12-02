@@ -1,3 +1,4 @@
+import { MusicSettingsCard } from "@/components/MusicSettingsCard";
 import Link from "next/link";
 import { defaultSlots, effectiveSlots, SLOT_WEEKDAYS, ASAP } from "@/lib/core/schedule";
 import { consentCovers } from "@/lib/core/automation-rules";
@@ -181,6 +182,9 @@ export default async function AutoPosting({ searchParams }: { searchParams: Prom
           )}
           <p className="small muted" style={{ margin: 0 }}>For dated events, holidays and days you’re closed, use <Link href="/calendar">Holidays &amp; events</Link>.</p>
         </div>
+
+        <h2>Music</h2>
+        <MusicSettingsCard businessId={businessId} back="/marketing#music" title="Music for auto-posted videos" intro="Every video Rample makes and posts for you uses this music. Rample can pick music that fits each video (and make a brand-new song for each one), always play your own song, or use no music. The same setting is used for videos you make yourself." />
 
         <h2 id="instagram">Instagram</h2>
         <div className="card stack">

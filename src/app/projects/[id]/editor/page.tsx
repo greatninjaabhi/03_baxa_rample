@@ -1,3 +1,5 @@
+import { MusicPicker } from "@/components/MusicPicker";
+import { businessMusic, composeAvailable, listTracks, videoMusicSummary } from "@/lib/server/music";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Flash } from "@/components/Flash";
@@ -47,6 +49,9 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
   const off = Boolean(locked);
   const biz = await getBusiness(businessId);
   const firstPhoto = scenes[0] ? assetMap.get(scenes[0].background_asset_id) : undefined;
+  const [musicInfo, musicTracks, musicSettings] = await Promise.all([videoMusicSummary(p, ctx.base?.music_mood), listTracks(businessId, { projectId: id }), businessMusic(businessId)]);
+  const used = (fv?.music_used ?? null) as { title?: string | null; kind?: string } | null;
+  const usedTitle = used ? (used.kind === "none" ? "no music" : used.title ?? null) : null;
 
   return (
     <Page
@@ -119,6 +124,20 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
               ))}
               <div className="hint">Text is drawn on top of the video, never inside the animation, so changing it reuses every scene.</div>
               <div className="row"><Submit className="primary lg">Save words and style</Submit></div>
+            </fieldset>
+          </Form>
+
+          {/* Music */}
+          <Form action="editorMusicAction" className="card stack" id="music">
+            <AutoRefresh active={Boolean(musicInfo.composing)} ms={6000} />
+            <input type="hidden" name="project_id" value={id} />
+            <input type="hidden" name="back" value={`${back}/editor`} />
+            <h3>Music</h3>
+            <p className="small muted" style={{ margin: 0 }}>Choose the music for this video and how loud it is. Only the sound changes: no scene is re-made.</p>
+            {busy && <PausedNote />}
+            <fieldset disabled={off} className="stack plain">
+              <MusicPicker scope="video" video={musicInfo.video} settings={musicSettings} planMood={musicInfo.choice.mood} composing={Boolean(musicInfo.composing)} usedTitle={usedTitle} tracks={musicTracks} composeAvailable={composeAvailable()} />
+              <div className="row"><Submit className="primary lg">Save music</Submit></div>
             </fieldset>
           </Form>
 

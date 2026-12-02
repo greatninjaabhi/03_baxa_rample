@@ -30,6 +30,7 @@ export interface Business extends ProfileLike {
   notify_email: string;
   hours: string;
   caption_style: unknown;
+  music_settings: unknown;
   caption_prefs: unknown;
   voice: unknown;
   phone: string;

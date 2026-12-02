@@ -110,6 +110,8 @@ export interface EditableVideo {
   hashtags: string[];
   text_style: Record<string, unknown>;
   scenes: { scene_order: number; role: string; duration_s: number; voiceover: string; on_screen_text: string; description: string; background_asset_id: string }[];
+  /** The music this video used and the tracks the owner can pick from. */
+  music?: { current: Record<string, unknown> | null; tracks: { track_id: string; title: string; mood: string | null; kind: string }[] };
 }
 
 export interface Ai {

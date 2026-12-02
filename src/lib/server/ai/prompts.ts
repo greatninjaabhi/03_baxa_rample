@@ -29,6 +29,7 @@ ${DATA_RULE}
 Structure: Hook, Showcase, Proof, CTA. 3 to 5 scenes, 10 to 15 seconds in total.
 Speak to the viewer: ${VIEWER_RULE}
 motion_prompt and subject_description are the only fields that describe the picture; they are never shown or spoken.
+music_mood is exactly one of: upbeat, chill, warm, cinematic, energetic, elegant, playful. Pick the one that fits the business's tone and this idea (a spa is chill, a gym is energetic, a bakery is warm, a launch or reveal is cinematic).
 Hard limits (code rejects violations):
 - Scene 1 has role "hook", lasts 3 seconds or less, and leads with the offer (put the offer's price or discount in its on_screen_text) or with the most striking visual. Never a logo or slow intro. Only scene 1 is a hook.
 - Each scene lasts 1 to 8 seconds; total runtime 6 to 30 seconds.
@@ -111,6 +112,7 @@ export const EDIT_SYSTEM = `You help a small-business owner make quick edits to 
 Return the smallest set of changes that does what the owner asked:
 - Leave every field you do not change as null, and list only the scenes you change.
 - New voiceover, on-screen text and captions you write follow this rule: ${VIEWER_RULE}
+- music changes the background music. mode "auto" lets Rample pick a track for the mood; "track" uses track_id from the tracks you are given (match the owner's words to a title); "none" removes the music. mood is one of upbeat, chill, warm, cinematic, energetic, elegant, playful. volume is quiet, medium or loud. duck true makes the music softer while someone speaks. new_track true composes a brand-new track for this video with AI. Set only what the owner asked about; music never re-makes a scene.
 - Text, caption, text style and voiceover changes are cheap: the animated scenes are reused. Prefer them.
 - Re-animating a scene costs money: set redo, new_description or background_asset_id only for scenes the owner clearly wants to look or move differently. A different photo must be one of the eligible photo ids.
 - new_description describes what the scene shows and how the camera and subject move. It must keep the background exactly as in the photo and must never ask for text, captions, prices or logos in the animation: all words are drawn on top of the video separately.

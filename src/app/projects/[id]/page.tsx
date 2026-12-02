@@ -501,11 +501,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           {!lockedText && (
             <div className="row" style={{ margin: "-4px 0 14px" }}>
               <Link href={`${back}/editor#text`} className="btn lg"><Icon name="pencil" size="sm" /> Change how the words look</Link>
-              <span className="small muted">Font, colors, size, background, where they go and how they move.</span>
+              <Link href={`${back}/editor#music`} className="btn lg">♪ Change the music</Link>
             </div>
           )}
           <p className="small" style={{ margin: "0 0 18px" }}>
-            Want full control? The <Link href={`${back}/editor`}>Advanced editor</Link> lets you change every scene, the voiceover line by line and the text style, or redo or replace one scene.
+            Want full control? The <Link href={`${back}/editor`}>Advanced editor</Link> lets you change every scene, the voiceover line by line, the text style and the music, or redo or replace one scene.
           </p>
 
           <section className="card">

@@ -34,6 +34,8 @@ import { normalizeVoice, VETTED_VOICES } from "@/lib/server/voice/settings";
 import { isValidEmail } from "@/lib/server/email";
 import { confirmNoVoice, restyleVideo, retryVoiceover } from "@/lib/server/pipeline/assemble";
 import * as cal from "@/lib/server/pipeline/calendar";
+import * as music from "@/lib/server/music";
+import { MOODS, VOLUMES, normalizeVideoMusic, type Mood, type MusicSettings } from "@/lib/core/music";
 
 const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const b = (f: FormData, k: string) => f.get(k) === "on" || f.get(k) === "true";
@@ -861,6 +863,7 @@ function editorOutcome(id: string, r: editor.EditorResult, started: number, page
     after(() => editor.reassembleForEditor(versionId, style));
     return withParam(page, "ok", "Updating the video from the scenes you already have. No scene is re-animated.");
   }
+  if (r.kind === "composing") return withParam(page, "ok", "Rample is making a new track for this video. It takes a minute or two; the video updates on its own when the track is ready.");
   if (r.kind === "saved") return withParam(page, "ok", "Saved. The video itself did not need to change.");
   return withParam(page, "warn", "Nothing changed.");
 }
@@ -932,7 +935,7 @@ export async function editorAskAction(f: FormData) {
   const page = editorBack(f, id);
   await act(`${page}#ask`, async () => {
     const pending = await editor.planEdit(id, businessId, user.id, s(f, "instruction"));
-    const nothing = !pending.plan.scenes.length && !pending.plan.voice_mode && pending.plan.caption === null && pending.plan.hashtags === null && !pending.plan.text_style;
+    const nothing = !pending.plan.scenes.length && !pending.plan.voice_mode && pending.plan.caption === null && pending.plan.hashtags === null && !pending.plan.text_style && !pending.plan.music;
     // Nothing to apply: do not leave an empty plan with a "Make this change" button behind.
     if (nothing) await editor.discardPendingEdit(id, businessId);
     return withParam(`${page}#ask`, nothing ? "warn" : "ok", nothing ? pending.plan.cannot_do ?? "Rample did not find anything to change. Try saying it another way." : "Here is the plan. Check it, then apply it.");
@@ -958,4 +961,93 @@ export async function editorDiscardPlanAction(f: FormData) {
   const id = s(f, "project_id");
   const page = editorBack(f, id);
   await act(`${page}#ask`, async () => editor.discardPendingEdit(id, businessId));
+}
+
+
+// ------------------------------------------------------------- music
+
+const moodOf = (v: string): Mood | null => ((MOODS as readonly string[]).includes(v) ? (v as Mood) : null);
+/** Where a music form returns: My business or Auto-posting. */
+const musicBack = (f: FormData) => (s(f, "back") === "/marketing#music" ? "/marketing#music" : "/profile#music");
+
+/** The business music settings (every new video, automatic ones included). */
+export async function saveMusicSettingsAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const back = musicBack(f);
+  await act(back, async () => {
+    const change: Partial<MusicSettings> = {};
+    if (f.has("music_mode")) change.mode = s(f, "music_mode") as MusicSettings["mode"];
+    if (f.has("music_mood")) change.mood = moodOf(s(f, "music_mood")) ?? "auto";
+    if (f.has("music_track_id")) change.track_id = s(f, "music_track_id") || null;
+    if (f.has("music_volume")) change.volume = (VOLUMES as readonly string[]).includes(s(f, "music_volume")) ? (s(f, "music_volume") as MusicSettings["volume"]) : "medium";
+    if (f.has("music_fields")) {
+      change.fade_in = b(f, "music_fade_in");
+      change.fade_out = b(f, "music_fade_out");
+      change.duck = b(f, "music_duck");
+    }
+    if (f.has("music_ai_field")) change.ai = b(f, "music_ai");
+    if (change.mode === "my_track" && !change.track_id) throw new UserError("Pick the track to use, or choose “Rample picks”.");
+    await music.saveBusinessMusic(businessId, change, user.id);
+    return withParam(back, "ok", "Music saved. It applies to new videos, automatic ones included. To change a video you already have, open it and use Change the music.");
+  });
+}
+
+/** This video's music, from the advanced editor (only the sound changes; no scene is re-made). */
+export async function editorMusicAction(f: FormData) {
+  const started = Date.now();
+  const { user, businessId } = await requireUser();
+  const id = s(f, "project_id");
+  const page = editorBack(f, id);
+  await act(`${page}#music`, async () => {
+    const mode = s(f, "music_mode");
+    const set = mode === "default" ? null : normalizeVideoMusic({
+      mode,
+      mood: moodOf(s(f, "music_mood")),
+      track_id: s(f, "music_track_id") || null,
+      volume: s(f, "music_volume") || null,
+      fade_in: f.has("music_fields") ? b(f, "music_fade_in") : null,
+      fade_out: f.has("music_fields") ? b(f, "music_fade_out") : null,
+      duck: f.has("music_fields") ? b(f, "music_duck") : null,
+    });
+    const compose = s(f, "op") === "compose" ? (moodOf(s(f, "compose_mood")) ?? moodOf(s(f, "music_mood")) ?? set?.mood ?? "upbeat") : null;
+    try {
+      const r = await editor.applyEditorChange(id, businessId, user.id, { note: compose ? "New music track" : "Changed the music", music: { set: compose ? undefined : set, compose } });
+      return editorOutcome(id, r, started, `${page}#music`);
+    } catch (e) {
+      editorError(e);
+    }
+  });
+}
+
+/** One piece of a music upload (pieces keep each request small). */
+export async function uploadMusicChunkAction(f: FormData): Promise<{ ok: boolean; message?: string }> {
+  const { businessId } = await requireUser();
+  const chunk = f.get("chunk");
+  try {
+    if (!(chunk instanceof File)) throw new UserError("No file data arrived.");
+    await music.putUploadChunk(businessId, s(f, "upload_id"), Number(s(f, "index")), Buffer.from(await chunk.arrayBuffer()));
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: messageOf(e) };
+  }
+}
+
+/** Joins an uploaded track and adds it to the owner's music; optionally uses it for every video. */
+export async function finishMusicUploadAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const back = musicBack(f);
+  await act(back, async () => {
+    const row = await music.finishUpload({ businessId, actor: user.id, uploadId: s(f, "upload_id"), parts: Number(s(f, "parts")), title: s(f, "title"), rights: b(f, "rights"), mood: moodOf(s(f, "mood")) });
+    if (b(f, "use_for_all")) await music.saveBusinessMusic(businessId, { mode: "my_track", track_id: row.id }, user.id);
+    return withParam(back, "ok", b(f, "use_for_all") ? `“${row.title}” was added and will play in every new video.` : `“${row.title}” was added to your music.`);
+  });
+}
+
+export async function deleteMusicTrackAction(f: FormData) {
+  const { user, businessId } = await requireUser();
+  const back = musicBack(f);
+  await act(back, async () => {
+    await music.deleteTrack(businessId, s(f, "track_id"), user.id);
+    return withParam(back, "ok", "Track removed. Videos already made keep their sound.");
+  });
 }

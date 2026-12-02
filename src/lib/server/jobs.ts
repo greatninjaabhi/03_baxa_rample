@@ -1,9 +1,10 @@
 // Job runner: advances every pipeline without anyone keeping a page open
 // (PRD Section 4; Section 15 gap). Runs in-process every few seconds
 // (instrumentation.ts), from `npm run worker`, or from the /api/cron/tick route.
+import { pollCompositions } from "./music";
 import { audit } from "./audit";
 import { getDb } from "./db";
-import { advanceVersions } from "./pipeline/assemble";
+import { advanceVersions, applyComposedTrack } from "./pipeline/assemble";
 import { expireAwaiting, expirePlans, schedulerTick, sweepStuckRuns } from "./pipeline/automation";
 import { deliverNotifications, sendExpiryReminders } from "./pipeline/notify";
 import { runVisualQaStep } from "./pipeline/qa";
@@ -44,6 +45,8 @@ export async function tick(now = new Date()): Promise<TickResult> {
     const scheduled = await step("scheduler", () => schedulerTick(now), 0);
     const submitted = await step("render.submit", () => processQueuedJobs(now), 0);
     const polled = await step("render.poll", () => pollSubmittedJobs(now), 0);
+    // Music being composed for videos: stored when ready, and applied to a finished video that asked for it.
+    await step("music", () => pollCompositions(now, applyComposedTrack), 0);
     let advanced = await step("assembly", () => advanceVersions(now), 0);
     // AM4-8: the visual check is its own step, then assembly picks up the checked versions.
     const checked = await step("visual_qa", () => runVisualQaStep(), 0);
