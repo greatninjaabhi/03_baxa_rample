@@ -4,7 +4,8 @@
 // configured; otherwise the built-in FFmpeg assembler runs (also in mock mode).
 import fs from "node:fs";
 import path from "node:path";
-import { blockHeight, FRAME, type TextBox } from "../../core/caption-style";
+import { FONT_FAMILY, fontFile, FRAME, type Animation, type FontId, type TextBox, type TextRole } from "../../core/caption-style";
+import { compileBlock, POP_S, SLIDE_S, type TextPiece } from "../../core/caption-anim";
 import { config } from "../config";
 import { ffmpeg, tmpDir } from "./ffmpeg";
 
@@ -14,6 +15,19 @@ export interface DrawText {
   box: TextBox;
   startS: number;
   endS: number;
+  /** Subtitles, headlines or the end card (decides which animations apply); default headline. */
+  role?: TextRole;
+  animation?: Animation;
+}
+
+/** Every drawable piece of the text layer, after animations are compiled. */
+export function textPieces(overlays: Overlay[]): TextPiece[] {
+  return overlays.flatMap((t) => compileBlock({ lines: t.lines, box: t.box, startS: t.startS, endS: t.endS, role: t.role ?? "overlay" }, t.animation ?? "none"));
+}
+
+/** The font file FFmpeg draws with. */
+export function fontPathFor(font: FontId): string {
+  return font === "classic" ? config.fontPath : path.join(process.cwd(), "assets", "fonts", fontFile(font));
 }
 
 export interface AssemblyScene {
@@ -48,19 +62,46 @@ export { wrapText } from "../../core/caption-style";
 
 const ffColor = (hex: string, alpha = 1) => `0x${hex.replace("#", "")}@${Math.round(alpha * 100) / 100}`;
 
-/** FFmpeg drawtext filters for the overlay layer, from the shared geometry (AM4-11), on video time. */
+const num = (x: number) => String(Math.round(x * 1000) / 1000);
+/** An expression for a filter option: quoted, with commas escaped for the filtergraph. */
+const expr = (e: string) => `'${e.replace(/,/g, "\\,")}'`;
+
+/** The pop size factor over time, the same curve as popScale() in caption-anim.ts. */
+function popExpr(a: number): string {
+  const p1 = POP_S * 0.6;
+  const u = `(t-${num(a)})`;
+  return `if(lt(${u},${num(p1)}),0.7+0.38*${u}/${num(p1)},if(lt(${u},${num(POP_S)}),1.08-0.08*(${u}-${num(p1)})/${num(POP_S - p1)},1))`;
+}
+
+/** One drawtext filter per piece of text, from the shared caption pieces (caption-anim.ts), on video time. */
 function overlayFilters(dir: string, overlays: Overlay[], totalS: number): string[] {
-  const font = config.fontPath;
-  return overlays.map((t, i) => {
+  return textPieces(overlays).map((p, i) => {
     const f = path.join(dir, `txt${i}.txt`);
-    fs.writeFileSync(f, t.lines.join("\n"));
-    const b = t.box;
-    const whole = t.startS <= 0 && t.endS >= totalS;
+    fs.writeFileSync(f, p.lines.join("\n"));
+    const a = p.startS;
+    const whole = a <= 0 && p.endS >= totalS;
+    const pop = p.fx.popCenterY != null ? popExpr(a) : null;
+    const size = pop ? expr(`${p.fontSize}*${pop}`) : String(p.fontSize);
+    const x = p.left != null ? String(p.left) : expr(`${p.areaX}+(${p.areaW}-text_w)/2`);
+    let y = String(p.y);
+    if (pop && p.lines.length > 1) y = expr(`${num(p.fx.popCenterY!)}-text_h/2`);
+    else if (pop) {
+      const c = p.y + p.fontSize / 2;
+      y = expr(`${num(p.fx.popCenterY!)}+(${num(c - p.fx.popCenterY!)})*(${pop})-${p.fontSize}*(${pop})/2`);
+    } else if (p.fx.slide) y = expr(`${p.y}+${p.fx.slide}*pow(1-min(1,max(0,(t-${num(a)})/${SLIDE_S})),2)`);
+    const fades: string[] = [];
+    if (p.fx.fadeIn > 0) fades.push(`(t-${num(a)})/${num(p.fx.fadeIn)}`);
+    if (p.fx.fadeOut > 0) fades.push(`(${num(p.endS)}-t)/${num(p.fx.fadeOut)}`);
+    const alpha = fades.length ? expr(`max(0,min(1,${fades.length === 2 ? `min(${fades[0]},${fades[1]})` : fades[0]}))`) : null;
     return [
-      `drawtext=fontfile=${font}:textfile=${f}:expansion=none:fontsize=${b.fontSize}:fontcolor=${ffColor(b.fontColor)}`,
-      `line_spacing=${b.lineSpacing}:box=1:boxcolor=${ffColor(b.boxColor, b.boxOpacity)}:boxborderw=${b.boxBorder}`,
-      `x=${b.areaX}+(${b.areaW}-text_w)/2:y=h*${b.yFrac}`,
-      ...(whole ? [] : [`enable='between(t\\,${Math.max(0, t.startS)}\\,${t.endS})'`]),
+      `drawtext=fontfile=${fontPathFor(p.font)}:textfile=${f}:expansion=none:fontsize=${size}:fontcolor=${ffColor(p.color, p.textOpacity)}`,
+      ...(p.lines.length > 1 ? [`line_spacing=${p.lineSpacing}`] : []),
+      ...(p.box ? [`box=1:boxcolor=${ffColor(p.box.color, p.box.opacity)}:boxborderw=${p.box.border}`] : []),
+      ...(p.outline ? [`borderw=${p.outline.width}:bordercolor=${ffColor(p.outline.color)}`] : []),
+      ...(p.shadow ? [`shadowx=${p.shadow.offset}:shadowy=${p.shadow.offset}:shadowcolor=${ffColor(p.shadow.color, p.shadow.opacity)}`] : []),
+      `x=${x}:y=${y}`,
+      ...(alpha ? [`alpha=${alpha}`] : []),
+      ...(whole ? [] : [`enable='between(t\\,${num(Math.max(0, a))}\\,${num(p.endS)})'`]),
     ].join(":");
   });
 }
@@ -160,30 +201,44 @@ export async function assembleWithFfmpeg(input: AssemblyInput): Promise<void> {
     }
     const video_out = drawn.length ? ["-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"] : ["-map", "0:v", "-c:v", "copy"];
     if (drawn.length) filters.push(`[0:v]${[...drawn, "format=yuv420p"].join(",")}[vout]`);
-    await ffmpeg([...args, "-filter_complex", filters.join(";"), ...video_out, "-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-t", String(total), "-movflags", "+faststart", input.outFile]);
+    const graph = filters.join(";");
+    const script = path.join(dir, "graph.txt");
+    if (graph.length > 50_000) fs.writeFileSync(script, graph);
+    const graphArgs = graph.length > 50_000 ? ["-filter_complex_script", script] : ["-filter_complex", graph];
+    await ffmpeg([...args, ...graphArgs, ...video_out, "-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-t", String(total), "-movflags", "+faststart", input.outFile]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
 /**
- * One text block as a Shotstack HTML asset sized and placed like the FFmpeg
- * drawtext output: same font size, colours, box, wrap and position.
+ * One caption piece as a Shotstack HTML asset, placed like the FFmpeg drawtext
+ * output: same font, size, colours, background, position and timing. Fades,
+ * slides and pops map to Shotstack's own transitions.
  */
-function shotstackText(t: DrawText, sceneStart: number): object {
-  const b = t.box;
-  const height = Math.ceil(blockHeight(b, t.lines.length));
+function shotstackText(p: TextPiece): object {
+  const lineH = p.fontSize + p.lineSpacing;
+  const pad = p.box?.border ?? 0;
+  const height = Math.ceil(p.lines.length * lineH + 2 * pad);
   const rgba = (hex: string, a: number) => {
     const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.replace("#", "").slice(i - 1, i + 1), 16));
     return `rgba(${r},${g},${bl},${a})`;
   };
   const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const html = `<p>${t.lines.map(esc).join("<br/>")}</p>`;
-  const css = `p { font-family: 'DejaVu Sans'; font-weight: bold; font-size: ${b.fontSize}px; line-height: ${b.fontSize + b.lineSpacing}px; color: ${b.fontColor}; background: ${rgba(b.boxColor, b.boxOpacity)}; padding: ${b.boxBorder}px; text-align: center; margin: 0; display: inline-block; }`;
+  const html = `<p>${p.lines.map(esc).join("<br/>")}</p>`;
+  const fam = FONT_FAMILY[p.font];
+  const deco = [
+    p.box ? `background: ${rgba(p.box.color, p.box.opacity)}; padding: ${pad}px;` : "",
+    p.outline ? `-webkit-text-stroke: ${p.outline.width}px ${p.outline.color}; paint-order: stroke fill;` : "",
+    p.shadow ? `text-shadow: ${p.shadow.offset}px ${p.shadow.offset}px 0 ${rgba(p.shadow.color, p.shadow.opacity)};` : "",
+  ].join(" ");
+  const align = p.left != null ? `text-align: left; margin-left: ${Math.max(0, p.left - p.areaX)}px;` : "text-align: center;";
+  const css = `p { font-family: '${fam.family}'; font-weight: ${fam.weight}; font-size: ${p.fontSize}px; line-height: ${lineH}px; color: ${rgba(p.color, p.textOpacity)}; ${deco} ${align} margin: 0; display: inline-block; white-space: pre; }`;
   // Shotstack positions from the frame centre in fractions of the frame (positive y is up).
-  const cx = (b.areaX + b.areaW / 2) / FRAME.width - 0.5;
-  const cy = 0.5 - (b.yFrac * FRAME.height + height / 2) / FRAME.height;
-  return { asset: { type: "html", html, css, width: b.areaW, height, position: "center" }, start: sceneStart + t.startS, length: Math.max(0.1, t.endS - t.startS), position: "center", offset: { x: Math.round(cx * 1000) / 1000, y: Math.round(cy * 1000) / 1000 } };
+  const cx = (p.areaX + p.areaW / 2) / FRAME.width - 0.5;
+  const cy = 0.5 - (p.y - pad + height / 2) / FRAME.height;
+  const transition = p.fx.popCenterY != null ? { in: "zoom" } : p.fx.slide ? { in: "slideUp" } : p.fx.fadeIn > 0 ? { in: "fade", ...(p.fx.fadeOut > 0 ? { out: "fade" } : {}) } : undefined;
+  return { asset: { type: "html", html, css, width: p.areaW, height, position: "center" }, start: p.startS, length: Math.max(0.05, p.endS - p.startS), position: "center", offset: { x: Math.round(cx * 1000) / 1000, y: Math.round(cy * 1000) / 1000 }, ...(transition ? { transition } : {}) };
 }
 
 /** Shotstack assembly (when SHOTSTACK_API_KEY is set). Assets are passed as short-lived public URLs. */
@@ -207,7 +262,9 @@ export async function assembleWithShotstack(input: {
     start += s.durationS;
   }
   // The same geometry as the FFmpeg path (caption-style.ts), so the two cannot drift.
-  for (const t of input.overlays) text.push(shotstackText(t, 0));
+  const pieces = textPieces(input.overlays);
+  for (const p of pieces) text.push(shotstackText(p));
+  const fontsUsed = [...new Set(pieces.map((p) => p.font))];
   if (input.voiceTrackUrl) voice.push({ asset: { type: "audio", src: input.voiceTrackUrl.url }, start: input.voiceTrackUrl.startS, length: Math.max(0.1, start - input.voiceTrackUrl.startS) });
   const tracks: object[] = [{ clips: text }];
   if (input.logoUrl) {
@@ -216,7 +273,7 @@ export async function assembleWithShotstack(input: {
   }
   tracks.push({ clips: voice }, { clips: media });
   const body = {
-    timeline: { ...(input.musicUrl ? { soundtrack: { src: input.musicUrl, effect: "fadeInFadeOut", volume: 0.5 } } : {}), tracks: tracks.filter((t: any) => t.clips.length) },
+    timeline: { fonts: fontsUsed.map((f) => ({ src: `${config.appUrl}/api/fonts/${fontFile(f)}` })), ...(input.musicUrl ? { soundtrack: { src: input.musicUrl, effect: "fadeInFadeOut", volume: 0.5 } } : {}), tracks: tracks.filter((t: any) => t.clips.length) },
     output: { format: "mp4", size: { width: 1080, height: 1920 }, fps: FPS },
   };
   const res = await fetch(`${base}/render`, { method: "POST", headers: { "x-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body) });

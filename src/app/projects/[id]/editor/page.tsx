@@ -6,7 +6,8 @@ import { Icon } from "@/components/Icon";
 import { Page } from "@/components/Page";
 import { Submit } from "@/components/Submit";
 import { AskRample } from "@/components/AskRample";
-import { COLORS, POSITIONS, PRESETS, SIZES } from "@/lib/core/caption-style";
+import { CaptionDesigner } from "@/components/CaptionDesigner";
+import { getBusiness } from "@/lib/server/repo";
 import { photoEligibility } from "@/lib/core/automation-rules";
 import { LIMITS } from "@/lib/core/vocab";
 import { requireUser } from "@/lib/server/auth";
@@ -43,6 +44,8 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
   const totalWords = scenes.reduce((t, s) => t + words(s.voiceover), 0);
   const fits = Math.ceil(Math.max(0, runtime - 0.5) * LIMITS.voiceoverWordsPerSecond);
   const off = Boolean(locked);
+  const biz = await getBusiness(businessId);
+  const firstPhoto = scenes[0] ? assetMap.get(scenes[0].background_asset_id) : undefined;
 
   return (
     <Page
@@ -94,36 +97,17 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
           <Form action="editorSaveAction" className="card stack" id="text">
             <input type="hidden" name="project_id" value={id} />
             <input type="hidden" name="note" value="Edited the on-screen text" />
-            <h3>On-screen text</h3>
+            <h3>Words on the video</h3>
+            <p className="small muted" style={{ margin: 0 }}>Choose how the words look and move. The preview shows exactly what the video will show. Saving only re-assembles the video: no scene is re-made.</p>
             <fieldset disabled={off} className="stack plain">
-              <div className="two">
-                <div>
-                  <label htmlFor="text_mode">What shows on the video</label>
-                  <select id="text_mode" name="text_mode" defaultValue={style.text_mode}>
-                    <option value="details_only">Business details only (offer, hours, address)</option>
-                    <option value="captions">The text below, plus subtitles of the voiceover</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="preset">Style</label>
-                  <select id="preset" name="preset" defaultValue={style.preset ?? ""}>
-                    <option value="">Default</option>
-                    {PRESETS.map((x) => <option key={x} value={x}>{label(x)}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="position">Position</label>
-                  <select id="position" name="position" defaultValue={style.position}>{POSITIONS.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select>
-                </div>
-                <div>
-                  <label htmlFor="size">Size</label>
-                  <select id="size" name="size" defaultValue={style.size}>{SIZES.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select>
-                </div>
-                <div>
-                  <label htmlFor="color">Colors</label>
-                  <select id="color" name="color" defaultValue={style.color}>{COLORS.map((x) => <option key={x} value={x}>{label(x)}</option>)}</select>
-                </div>
-              </div>
+              <CaptionDesigner
+                initial={style}
+                brandColor={biz.brand_colors[0] ?? null}
+                photoUrl={firstPhoto ? thumbUrl(firstPhoto.crop_path) : null}
+                samples={{ headline: scenes.find((x) => x.on_screen_text.trim())?.on_screen_text || p.title, line: scenes.find((x) => x.voiceover.trim())?.voiceover || "Fresh cuts all week long", detail: null }}
+                showWhat
+              />
+              <h3 style={{ margin: "10px 0 0" }}>Headline text for each scene</h3>
               {scenes.map((s) => (
                 <div key={s.id} className="field">
                   <label htmlFor={`ost_${s.scene_order}`}>Scene {s.scene_order} text ({LIMITS.overlayMaxChars} max)</label>
@@ -131,7 +115,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
                 </div>
               ))}
               <div className="hint">Text is drawn on top of the video, never inside the animation, so changing it reuses every scene.</div>
-              <div className="row"><Submit className="primary">Save text</Submit></div>
+              <div className="row"><Submit className="primary lg">Save words and style</Submit></div>
             </fieldset>
           </Form>
 

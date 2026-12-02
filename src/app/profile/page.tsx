@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { TextStyleForm } from "@/components/TextStyleForm";
+import { CaptionDesigner } from "@/components/CaptionDesigner";
 import { ServicesEditor } from "@/components/ServicesEditor";
 import { normalizeCaptionStyle } from "@/lib/core/caption-style";
 import { normalizeCaptionPrefs } from "@/lib/core/caption-prefs";
@@ -148,12 +148,26 @@ export default async function MyBusiness({ searchParams }: { searchParams: Promi
     </section>
   );
 
+  const captions = (
+    <Form action="saveTextStyleAction" className="card stack" id="video-text" key="captions">
+      <h2 style={{ margin: 0 }}>How the words on your videos look</h2>
+      <p className="muted" style={{ margin: 0 }}>Pick a quick look, or choose the font, colors, size, background, where the words go and how they move. The preview shows exactly what your videos will show. Words are added on top of the video, so changing them never re-makes a scene.</p>
+      <CaptionDesigner
+        initial={style}
+        brandColor={b.brand_colors[0] ?? null}
+        photoUrl={photo ? thumbUrl(photo.crop_path) : null}
+        samples={{ headline: b.name || "Fresh this week", line: samples.line, detail: samples.offer ?? samples.cta }}
+        showWhat
+      />
+      <div><Submit className="primary lg">Save caption style</Submit></div>
+    </Form>
+  );
+
   const look = (
     <details className="more" id="look" key="look">
-      <summary>Look &amp; voice <span className="muted">Optional: words on screen, Instagram captions, the voice</span></summary>
+      <summary>Captions &amp; voice <span className="muted">Optional: Instagram captions, the voice</span></summary>
       <div className="more-body stack">
-        <p className="small muted" style={{ margin: 0 }}>Rample’s defaults work well. Change these only if you want a different style. They apply to every new video.</p>
-        <TextStyleForm action="saveTextStyleAction" initial={style} brandColor={b.brand_colors[0] ?? null} photoUrl={photo ? thumbUrl(photo.crop_path) : null} samples={samples} />
+        <p className="small muted" style={{ margin: 0 }}>Rample’s defaults work well. Change these only if you want something different. They apply to every new video.</p>
 
         <Form action="saveCaptionPrefsAction" className="card stack" id="caption">
           <h3>Instagram captions</h3>
@@ -236,13 +250,14 @@ export default async function MyBusiness({ searchParams }: { searchParams: Promi
                   </Link>
                 </li>
               ))}
-              <li><Link href="#look" className="optional"><span className="dotmark">–</span>Look &amp; voice (optional)</Link></li>
+              <li><Link href="#video-text" className="optional"><span className="dotmark">–</span>Caption style (optional)</Link></li>
+              <li><Link href="#look" className="optional"><span className="dotmark">–</span>Instagram captions &amp; voice (optional)</Link></li>
               <li><Link href="/calendar" className="optional"><span className="dotmark">–</span>Holidays &amp; events (optional)</Link></li>
             </ul>
           </div>
         </aside>
         <div>
-          {b.name ? [deals, basics, look] : [basics, deals, look]}
+          {b.name ? [deals, captions, basics, look] : [basics, deals, captions, look]}
         </div>
       </div>
     </Page>

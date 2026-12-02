@@ -292,6 +292,20 @@ export const mockAi: Ai = {
     const sceneNo = /scene (\d+)/.exec(t);
     const n = sceneNo ? Number(sceneNo[1]) : null;
     if (/(bigger|larger) (text|words)|(text|words) (bigger|larger)/.test(t)) (plan.text_style = { text_mode: null, preset: null, position: null, color: null, size: "large" }), done.push("The text will be larger.");
+    // Caption look: color, font, place and animation words the offline test AI understands.
+    const look: Record<string, unknown> = {};
+    const named: [RegExp, string][] = [[/yellow/, "#ffd400"], [/white/, "#ffffff"], [/black/, "#111111"], [/red/, "#ff3b30"], [/orange/, "#f26b2c"], [/pink/, "#ff4fa3"], [/blue/, "#4da3ff"], [/green/, "#34c759"]];
+    const colorWord = named.find(([re]) => re.test(t));
+    if (colorWord && /(text|words|captions?|subtitles?|font)/.test(t)) look.text_color = colorWord[1];
+    for (const [re, v] of [[/karaoke|light up/, "karaoke"], [/word by word/, "word_by_word"], [/typewriter|type out/, "typewriter"], [/\bpop\b|bounce/, "pop"], [/fade/, "fade"], [/slide/, "slide"], [/big words|one word/, "one_word"], [/no animation|still/, "none"]] as [RegExp, string][]) if (re.test(t)) { look.animation = v; break; }
+    for (const [re, v] of [[/at the top|to the top/, "top"], [/in the middle|to the middle|centre|center/, "middle"], [/at the bottom|to the bottom/, "bottom"]] as [RegExp, string][]) if (re.test(t)) { look.caption_position = v; break; }
+    for (const f of ["modern", "headline", "rounded", "elegant", "marker", "script", "typewriter"]) if (new RegExp(`${f} font|font ${f}`).test(t)) look.font = f;
+    if (/outline/.test(t)) look.background = "outline";
+    if (/all caps|capital/.test(t)) look.uppercase = true;
+    if (Object.keys(look).length) {
+      plan.text_style = { ...(plan.text_style ?? { text_mode: null, preset: null, position: null, color: null, size: null }), ...look };
+      done.push("The captions will look the way you asked.");
+    }
     if (/subtitles|captions on/.test(t)) (plan.text_style = { ...(plan.text_style ?? { preset: null, position: null, color: null, size: null }), text_mode: "captions" }), done.push("Subtitles will show the voiceover.");
     if (/one voiceover|continuous|no gaps/.test(t)) (plan.voice_mode = "continuous"), done.push("One voiceover will run across the whole video.");
     if (/separate line|per scene/.test(t)) (plan.voice_mode = "per_scene"), done.push("Each scene will have its own line.");

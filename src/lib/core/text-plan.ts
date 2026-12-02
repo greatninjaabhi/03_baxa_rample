@@ -1,7 +1,7 @@
 // What text each scene shows (PRD v4 AM4-11). Computed at assembly time from
 // stored scene data, so switching modes or presets needs no new storyboard
 // version and no re-render.
-import { fitText, subtitlePages, type CaptionStyle, type TextBox } from "./caption-style";
+import { blockHeight, CAPTION_Y, fitText, FRAME, REELS_SAFE, subtitlePages, textBox, type Animation, type CaptionStyle, type TextBox, type TextRole } from "./caption-style";
 import { detailsToDraw, type DetailScene, type DetailSources } from "./details";
 
 export interface PlanScene extends DetailScene {
@@ -15,6 +15,25 @@ export interface PlannedText {
   endS: number;
   /** For tests and the project page: what this block is. */
   kind: "detail" | "overlay" | "subtitle";
+  /** How it is laid out and animated: subtitles, headlines, or the end card. */
+  role: TextRole;
+  animation: Animation;
+}
+
+/**
+ * Headline text moves out of the way when the owner puts subtitles in the same
+ * place, so the two never sit on top of each other.
+ */
+export function clearOfSubtitles(box: TextBox, lines: number, style: CaptionStyle, brandColor: string | null): TextBox {
+  if (style.text_mode !== "captions") return box;
+  const sub = textBox("subtitle", style, brandColor);
+  const centre = style.caption_position ? CAPTION_Y[style.caption_position] : sub.yFrac + blockHeight(sub, 2) / FRAME.height / 2;
+  const band = { top: centre - 0.09, bottom: centre + 0.09 };
+  const h = blockHeight(box, lines) / FRAME.height;
+  if (box.yFrac + h < band.top || box.yFrac > band.bottom) return box;
+  // Subtitles in the top half push the headline below them; otherwise above them.
+  const y = centre < 0.5 ? Math.min(band.bottom + 0.02, REELS_SAFE.bottom - h) : Math.max(0.06, band.top - 0.02 - h);
+  return { ...box, yFrac: Math.round(y * 1000) / 1000 };
 }
 
 export function planTexts(scenes: PlanScene[], style: CaptionStyle, brandColor: string | null, details: DetailSources): Map<number, PlannedText[]> {
@@ -28,7 +47,7 @@ export function planTexts(scenes: PlanScene[], style: CaptionStyle, brandColor: 
       // Stack end-card lines as one block; wrap each detail line on its own.
       const fitted = blocks.map((b) => fitText(b, role, style, brandColor));
       const lines = fitted.flatMap((f) => f.lines).slice(0, 4);
-      out.get(s.scene_order)!.push({ lines, box: fitted[0].box, startS: 0, endS: Number(s.duration_s), kind: "detail" });
+      out.get(s.scene_order)!.push({ lines, box: fitted[0].box, startS: 0, endS: Number(s.duration_s), kind: "detail", role, animation: style.animation });
     }
     return out;
   }
@@ -37,11 +56,12 @@ export function planTexts(scenes: PlanScene[], style: CaptionStyle, brandColor: 
     const list = out.get(s.scene_order)!;
     const d = Number(s.duration_s);
     if (s.on_screen_text.trim()) {
-      const f = fitText(s.on_screen_text, s.treatment === "end_card" ? "end_card" : "overlay", style, brandColor);
-      list.push({ lines: f.lines, box: f.box, startS: 0, endS: d, kind: "overlay" });
+      const role = s.treatment === "end_card" ? "end_card" : "overlay";
+      const f = fitText(s.on_screen_text, role, style, brandColor);
+      list.push({ lines: f.lines, box: role === "overlay" ? clearOfSubtitles(f.box, f.lines.length, style, brandColor) : f.box, startS: 0, endS: d, kind: "overlay", role, animation: style.animation });
     }
     if (s.voiceover.trim()) {
-      for (const p of subtitlePages(s.voiceover, d, style, brandColor)) list.push({ lines: p.lines, box: p.box, startS: p.startS, endS: p.endS, kind: "subtitle" });
+      for (const p of subtitlePages(s.voiceover, d, style, brandColor)) list.push({ lines: p.lines, box: p.box, startS: p.startS, endS: p.endS, kind: "subtitle", role: "subtitle", animation: style.animation });
     }
   }
   return out;
@@ -127,7 +147,7 @@ export function planOverlays(
       const end = Math.min(total, Math.max(w.endS, next ? next.startS : w.endS + 0.6));
       const start = Math.min(w.startS, end - 0.1);
       for (const p of subtitlePages(s.voiceover, Math.max(0.2, end - start), style, brandColor)) {
-        out.push({ lines: p.lines, box: p.box, startS: round2(start + p.startS), endS: round2(Math.min(total, start + p.endS)), kind: "subtitle", scene_order: s.scene_order });
+        out.push({ lines: p.lines, box: p.box, startS: round2(start + p.startS), endS: round2(Math.min(total, start + p.endS)), kind: "subtitle", role: "subtitle", animation: style.animation, scene_order: s.scene_order });
       }
     });
   }

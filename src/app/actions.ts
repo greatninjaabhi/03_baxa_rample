@@ -545,20 +545,43 @@ export async function approvePlanAction(f: FormData) {
 
 // ------------------------------------------------------------- video text, caption and voice (AM4-11 to AM4-13)
 
+/**
+ * Every caption-style field the caption designer sends. Empty means "automatic"
+ * (null) for the optional colors and placement. Details are read only when the
+ * form shows them.
+ */
+function styleFromForm(f: FormData): Partial<CaptionStyle> {
+  const opt = (k: string) => (f.has(k) ? s(f, k) || null : undefined);
+  const raw: Record<string, unknown> = {
+    text_mode: f.has("text_mode") ? s(f, "text_mode") : undefined,
+    preset: f.has("preset") ? (PRESETS.includes(s(f, "preset") as never) ? s(f, "preset") : null) : undefined,
+    position: f.has("position") ? s(f, "position") : undefined,
+    size: f.has("size") ? s(f, "size") : undefined,
+    color: f.has("color") ? s(f, "color") : undefined,
+    font: f.has("font") ? s(f, "font") : undefined,
+    caption_position: opt("caption_position"),
+    text_color: opt("text_color"),
+    background: f.has("background") ? s(f, "background") : undefined,
+    bg_color: opt("bg_color"),
+    bg_opacity: f.has("bg_opacity") ? (s(f, "bg_opacity") ? Number(s(f, "bg_opacity")) : null) : undefined,
+    animation: f.has("animation") ? s(f, "animation") : undefined,
+    highlight_color: opt("highlight_color"),
+    uppercase: f.has("style_fields") ? b(f, "uppercase") : undefined,
+    details: f.has("has_details") ? { offer: b(f, "detail_offer"), address: b(f, "detail_address"), hours: b(f, "detail_hours"), cta: b(f, "detail_cta") } : undefined,
+  };
+  const full = normalizeCaptionStyle(raw);
+  // Only the fields the form actually sent.
+  return Object.fromEntries(Object.keys(raw).filter((k) => raw[k] !== undefined).map((k) => [k, full[k as keyof CaptionStyle]])) as Partial<CaptionStyle>;
+}
+
 export async function saveTextStyleAction(f: FormData) {
   const { user, businessId } = await requireUser();
   await act("/profile#video-text", async () => {
-    const style: CaptionStyle = normalizeCaptionStyle({
-      text_mode: s(f, "text_mode"),
-      details: { offer: b(f, "detail_offer"), address: b(f, "detail_address"), hours: b(f, "detail_hours"), cta: b(f, "detail_cta") },
-      preset: PRESETS.includes(s(f, "preset") as never) ? s(f, "preset") : null,
-      position: s(f, "position"),
-      size: s(f, "size"),
-      color: s(f, "color"),
-    });
+    const before = normalizeCaptionStyle((await getBusiness(businessId)).caption_style);
+    const style: CaptionStyle = normalizeCaptionStyle({ ...before, ...styleFromForm(f) });
     await q("UPDATE business_profiles SET caption_style = $2 WHERE id = $1", [businessId, json(style)]);
     await audit(user.id, "caption_style.updated", "business", businessId, style);
-    return withParam("/profile#video-text", "ok", "Video text saved. It applies to new videos; use Restyle on a video to change one you already have.");
+    return withParam("/profile#video-text", "ok", "Caption style saved. It applies to new videos; to change a video you already have, open it and use Advanced editor.");
   });
 }
 
@@ -864,10 +887,8 @@ export async function editorSaveAction(f: FormData) {
       else c.on_screen_text = String(v);
     }
     const pick = <T extends string>(key: string, allowed: readonly T[]) => (allowed.includes(s(f, key) as T) ? (s(f, key) as T) : undefined);
-    const style = f.has("text_mode")
-      ? { text_mode: pick("text_mode", ["details_only", "captions"] as const), preset: pick("preset", PRESETS), position: pick("position", ["lower", "middle", "upper"] as const), size: pick("size", ["small", "medium", "large"] as const), color: pick("color", ["light_on_dark", "dark_on_light", "brand"] as const) }
-      : undefined;
-    const cleanStyle = style ? Object.fromEntries(Object.entries(style).filter(([, v]) => v !== undefined)) : undefined;
+    const style = f.has("text_mode") || f.has("style_fields") ? styleFromForm(f) : undefined;
+    const cleanStyle = style && Object.keys(style).length ? style : undefined;
     try {
       const r = await editor.applyEditorChange(id, businessId, user.id, {
         note: s(f, "note") || "Edited in the advanced editor",

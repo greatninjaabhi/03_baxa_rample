@@ -59,7 +59,7 @@ export async function editorContext(projectId: string, businessId: string): Prom
 export interface EditorChange {
   scenes?: EditorSceneChange[];
   voiceMode?: VoiceMode;
-  style?: Partial<Pick<CaptionStyle, "text_mode" | "preset" | "position" | "size" | "color">>;
+  style?: Partial<CaptionStyle>;
   caption?: { caption: string; hashtags: string };
   note: string;
 }

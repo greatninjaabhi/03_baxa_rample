@@ -455,7 +455,7 @@ async function reassemblable(projectId: string, businessId: string) {
  * AM4-11 restyle without re-rendering: a new final video from the stored clips
  * and cached voiceover. No render job, no provider credits, no voice characters.
  */
-export async function restyleVideo(projectId: string, businessId: string, actor: string, change: Partial<Pick<CaptionStyle, "text_mode" | "preset" | "position" | "size" | "color">>): Promise<FinalVideo> {
+export async function restyleVideo(projectId: string, businessId: string, actor: string, change: Partial<CaptionStyle>): Promise<FinalVideo> {
   const { fv } = await reassemblable(projectId, businessId);
   const b = await getBusiness(businessId);
   const base = fv.caption_style_used ? normalizeCaptionStyle(fv.caption_style_used) : normalizeCaptionStyle(b.caption_style);
