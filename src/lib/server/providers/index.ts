@@ -1,5 +1,6 @@
 // Provider adapter (PRD Section 4): one interface (submit, poll, cancel, cost)
-// wraps the Higgsfield API (Kling 4.0, Seedance 2.5, Wan 3.0 Prime); every registry model plugs in the same way.
+// wraps the Higgsfield API (Kling 4.0, Seedance 2.5, Wan 3.0 Prime) and the Pika API (Gemini Omni,
+// and the same three models as a backup when Higgsfield is out of credits).
 // Calls are direct REST from the server; Claude never sees these.
 import { billedDuration, type RegistryModel } from "../../core/router-rules";
 
@@ -19,24 +20,44 @@ export type PollResult =
   | { status: "failed"; error: string };
 
 export interface ProviderAdapter {
-  submit(input: SubmitInput): Promise<{ requestId: string }>;
-  poll(model: RegistryModel, requestId: string): Promise<PollResult>;
+  /** Submits to the model's own provider, or to its backup when the provider refuses (for example, out of credits). */
+  submit(input: SubmitInput): Promise<{ requestId: string; provider?: string; note?: string }>;
+  /** `provider` is the one the job was actually sent to (the backup after a switch). */
+  poll(model: RegistryModel, requestId: string, provider?: string): Promise<PollResult>;
   /** Returns true when the provider accepted the cancel. */
-  cancel(model: RegistryModel, requestId: string, jobStatus: string): Promise<boolean>;
-  cost(model: RegistryModel, sceneDurationS: number): number;
+  cancel(model: RegistryModel, requestId: string, jobStatus: string, provider?: string): Promise<boolean>;
+  cost(model: RegistryModel, sceneDurationS: number, provider?: string): number;
+  /** False when no API key is set for the model's provider or its backup, so routing skips it. */
+  ready?(model: RegistryModel): boolean;
 }
 
-const cost = (model: RegistryModel, d: number) => {
-  const b = billedDuration(model, d);
-  return b === null ? 0 : Math.round(b * Number(model.cost_per_second) * 10000) / 10000;
-};
-
 // ---------- HTTP adapter driven by each model's request_config ----------
-interface RequestConfig {
-  submit: { method: string; path: string; id_path: string; body: Record<string, unknown> };
+interface CallConfig {
+  submit: { method: string; path: string; id_path: string; body: Record<string, unknown>; failure_status_path?: string };
   poll: { method: string; path: string; status_path: string; output_path: string; credits_path?: string; success: string[]; failure: string[] };
   cancel: { method: string; path: string; only_when?: string[] } | null;
 }
+interface RequestConfig extends CallConfig {
+  /** The same model on another provider, used when the main provider refuses a submit. */
+  backup?: CallConfig & { provider: string; cost_per_second: number };
+}
+
+const KEY_ENV: Record<string, string> = { higgsfield: "HIGGSFIELD_API_KEY", pika: "PIKA_API_KEY" };
+export const hasKey = (provider: string) => Boolean(process.env[KEY_ENV[provider] ?? ""]?.trim());
+
+/** The request config for the provider a job is (or would be) sent to. */
+function configFor(model: RegistryModel, provider = model.provider): CallConfig | null {
+  const rc = model.request_config as unknown as RequestConfig;
+  if (provider === model.provider) return rc;
+  return rc.backup?.provider === provider ? rc.backup : null;
+}
+
+const cost = (model: RegistryModel, d: number, provider = model.provider) => {
+  const b = billedDuration(model, d);
+  const rc = model.request_config as unknown as RequestConfig;
+  const perSecond = provider !== model.provider && rc.backup?.provider === provider ? rc.backup.cost_per_second : model.cost_per_second;
+  return b === null ? 0 : Math.round(b * Number(perSecond) * 10000) / 10000;
+};
 
 function providerEnv(provider: string) {
   if (provider === "higgsfield")
@@ -45,7 +66,7 @@ function providerEnv(provider: string) {
       headers: { [process.env.HIGGSFIELD_AUTH_HEADER ?? "Authorization"]: `${process.env.HIGGSFIELD_AUTH_PREFIX ?? "Key "}${process.env.HIGGSFIELD_API_KEY ?? ""}` },
     };
   return {
-    base: process.env.PIKA_API_BASE ?? "https://api.pika.art",
+    base: process.env.PIKA_API_BASE || "https://api.dev.pika.art",
     headers: { [process.env.PIKA_AUTH_HEADER ?? "Authorization"]: `${process.env.PIKA_AUTH_PREFIX ?? "Bearer "}${process.env.PIKA_API_KEY ?? ""}` },
   };
 }
@@ -82,44 +103,72 @@ async function call(provider: string, method: string, p: string, body?: unknown,
   return { ok: res.ok, status: res.status, json };
 }
 
+/** The provider answered and turned the submit down (out of credits, bad key, model blocked, queue full...). */
+export class SubmitRefused extends Error {}
+
+async function submitTo(provider: string, rc: CallConfig, input: SubmitInput): Promise<string> {
+  if (!hasKey(provider)) throw new SubmitRefused(`${KEY_ENV[provider] ?? provider} is not set`);
+  const duration = billedDuration(input.model, input.sceneDurationS);
+  if (duration === null) throw new Error(`${input.model.model_id} cannot cover ${input.sceneDurationS}s`);
+  const vars = { prompt: input.prompt, start_image_url: input.startImageUrl, duration, aspect_ratio: input.aspectRatio };
+  const r = await call(provider, rc.submit.method, String(fillTemplate(rc.submit.path, vars)), fillTemplate(rc.submit.body, vars), {
+    // A refused submit can replay on its key, so each provider gets its own.
+    "Idempotency-Key": provider === input.model.provider ? input.idempotencyKey : `${input.idempotencyKey}:${provider}`,
+  });
+  const detail = JSON.stringify(r.json).slice(0, 300);
+  if (!r.ok) throw new SubmitRefused(`${provider} submit failed (${r.status}): ${detail}`);
+  // Some providers answer a refused submit with a job that is already failed.
+  const state = String(getPath(r.json, rc.poll.status_path) ?? "").toLowerCase();
+  if (state && rc.poll.failure.includes(state)) throw new SubmitRefused(`${provider} refused the submit: ${detail}`);
+  const id = getPath(r.json, rc.submit.id_path);
+  if (!id) throw new Error(`${provider} returned no request id`);
+  return String(id);
+}
+
 export const httpAdapter: ProviderAdapter = {
   async submit(input) {
-    if (input.model.provider === "higgsfield" && !process.env.HIGGSFIELD_API_KEY) throw new Error("HIGGSFIELD_API_KEY is not set");
-    if (input.model.provider === "pika" && !process.env.PIKA_API_KEY) throw new Error("PIKA_API_KEY is not set");
     const rc = input.model.request_config as unknown as RequestConfig;
-    const duration = billedDuration(input.model, input.sceneDurationS);
-    if (duration === null) throw new Error(`${input.model.model_id} cannot cover ${input.sceneDurationS}s`);
-    const vars = { prompt: input.prompt, start_image_url: input.startImageUrl, duration, aspect_ratio: input.aspectRatio };
-    const r = await call(input.model.provider, rc.submit.method, String(fillTemplate(rc.submit.path, vars)), fillTemplate(rc.submit.body, vars), { "Idempotency-Key": input.idempotencyKey });
-    if (!r.ok) throw new Error(`${input.model.provider} submit failed (${r.status}): ${JSON.stringify(r.json).slice(0, 300)}`);
-    const id = getPath(r.json, rc.submit.id_path);
-    if (!id) throw new Error(`${input.model.provider} returned no request id`);
-    return { requestId: String(id) };
+    try {
+      return { requestId: await submitTo(input.model.provider, rc, input), provider: input.model.provider };
+    } catch (e) {
+      // Higgsfield out of credits (or otherwise refusing): send the same model to its backup provider.
+      if (!(e instanceof SubmitRefused) || !rc.backup || !hasKey(rc.backup.provider)) throw e;
+      const requestId = await submitTo(rc.backup.provider, rc.backup, input);
+      return { requestId, provider: rc.backup.provider, note: `${input.model.provider} refused (${e.message.slice(0, 200)}); sent to ${rc.backup.provider}` };
+    }
   },
-  async poll(model, requestId) {
-    const rc = model.request_config as unknown as RequestConfig;
-    const r = await call(model.provider, rc.poll.method, String(fillTemplate(rc.poll.path, { id: requestId })));
-    if (!r.ok) return r.status >= 500 ? { status: "pending" } : { status: "failed", error: `poll ${r.status}` };
+  async poll(model, requestId, provider) {
+    const rc = configFor(model, provider);
+    if (!rc) return { status: "failed", error: `no ${provider} config for ${model.model_id}` };
+    const r = await call(provider ?? model.provider, rc.poll.method, String(fillTemplate(rc.poll.path, { id: requestId })));
+    if (!r.ok) return r.status >= 500 || r.status === 429 ? { status: "pending" } : { status: "failed", error: `poll ${r.status}` };
     const status = String(getPath(r.json, rc.poll.status_path) ?? "").toLowerCase();
     if (rc.poll.success.includes(status)) {
       const url = getPath(r.json, rc.poll.output_path);
       if (!url) return { status: "failed", error: "provider finished without an output URL" };
       const credits = rc.poll.credits_path ? Number(getPath(r.json, rc.poll.credits_path)) : NaN;
-      return { status: "succeeded", output: { url: String(url) }, credits: Number.isFinite(credits) ? credits : undefined };
+      return { status: "succeeded", output: { url: String(url) }, credits: Number.isFinite(credits) && credits > 0 ? credits : undefined };
     }
-    if (rc.poll.failure.includes(status)) return { status: "failed", error: `provider status ${status}` };
+    if (rc.poll.failure.includes(status)) {
+      const why = getPath(r.json, "error.code") ?? getPath(r.json, "error");
+      return { status: "failed", error: `provider status ${status}${why ? ` (${String(typeof why === "object" ? JSON.stringify(why) : why).slice(0, 200)})` : ""}` };
+    }
     return { status: "pending" };
   },
-  async cancel(model, requestId, jobStatus) {
-    const rc = model.request_config as unknown as RequestConfig;
+  async cancel(model, requestId, jobStatus, provider) {
+    const rc = configFor(model, provider);
     // Pika documents no cancel endpoint; Higgsfield cancels only queued jobs.
-    if (!rc.cancel) return false;
+    if (!rc?.cancel) return false;
     const providerState = jobStatus === "submitted" ? "queued" : jobStatus;
     if (rc.cancel.only_when && !rc.cancel.only_when.includes(providerState)) return false;
-    const r = await call(model.provider, rc.cancel.method, String(fillTemplate(rc.cancel.path, { id: requestId })));
+    const r = await call(provider ?? model.provider, rc.cancel.method, String(fillTemplate(rc.cancel.path, { id: requestId })));
     return r.ok;
   },
   cost,
+  ready(model) {
+    const rc = model.request_config as unknown as RequestConfig;
+    return hasKey(model.provider) || Boolean(rc.backup && hasKey(rc.backup.provider));
+  },
 };
 
 let adapter: ProviderAdapter = httpAdapter;

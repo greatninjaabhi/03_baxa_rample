@@ -10,6 +10,7 @@ import { normalizeScenes, runtimeOf, validateStoryboard } from "../../core/story
 import { sceneRouterTags } from "../../core/vocab";
 import { getAi, type AssetSummary, type IdeaContext, type RouterSceneInput } from "../ai";
 import { config } from "../config";
+import { getAdapter } from "../providers";
 import { inProjectScope } from "../usage";
 import type { VoiceMode } from "../../core/text-plan";
 import { effectiveVoiceMode } from "../voice/settings";
@@ -383,7 +384,8 @@ const UNSAFE_MODEL_PROMPT = /\b(show|render|display|write|add|spell)\b[^.]{0,30}
  * model is flagged and goes to a person; it is never turned into a still photo.
  */
 async function routeScenes(brief: Brief, scenes: (SceneDraft & { detail_text?: string | null })[], assets: Asset[], previous: SceneRow[] | null): Promise<RoutedScene[]> {
-  const registry = await getRegistry();
+  // Only models whose provider (or backup provider) has an API key can be picked.
+  const registry = (await getRegistry()).filter((m) => getAdapter().ready?.(m) ?? true);
   const usable = usableModels(registry);
   const pins = await getPins();
   const assetMap = new Map(assets.map((a) => [a.id, a]));

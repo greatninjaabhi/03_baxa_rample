@@ -107,7 +107,7 @@ export async function rerenderForQa(sceneId: string, reason: string): Promise<"q
   }
   const { LIMITS } = await import("../../core/vocab");
   const tried = new Set(attempts.map((a) => a.model_id));
-  const candidates = [...scene.fallback_model_ids, ...(await getRegistry()).filter((m) => m.enabled && m.status !== "not_usable").map((m) => m.model_id)];
+  const candidates = [...scene.fallback_model_ids, ...(await getRegistry()).filter((m) => m.enabled && m.status !== "not_usable" && (getAdapter().ready?.(m) ?? true)).map((m) => m.model_id)];
   const nextModel = candidates.find((m) => !tried.has(m));
   if (attempts.length >= LIMITS.maxRenderAttemptsPerScene || !nextModel) {
     await markSceneForReview(scene, v, `failed the visual check and has no attempts left (${reason})`.slice(0, 120));
@@ -173,7 +173,7 @@ export async function processQueuedJobs(now = new Date()): Promise<number> {
     let link: { token: string; url: string } | null = null;
     try {
       link = await createPublicLink(crop.crop_path, 6 * 3600);
-      const { requestId } = await getAdapter().submit({
+      const sent = await getAdapter().submit({
         model,
         prompt: `${String(job.input.prompt ?? scene.motion_prompt).trim()} ${NO_TEXT_IN_CLIP}`,
         startImagePath: crop.crop_path,
@@ -182,10 +182,16 @@ export async function processQueuedJobs(now = new Date()): Promise<number> {
         aspectRatio: "9:16",
         idempotencyKey: job.idempotency_key,
       });
-      await q("UPDATE render_jobs SET status = 'submitted', provider_request_id = $2, input = input || $3::jsonb WHERE id = $1", [job.id, requestId, json({ start_image_link: link.token })]);
+      // The job may have gone to the model's backup provider (Pika when Higgsfield is out of credits).
+      const provider = sent.provider ?? job.provider;
+      const estimate = provider === job.provider ? Number(job.estimated_credits) : getAdapter().cost(model, Number(scene.duration_s), provider);
+      await q("UPDATE render_jobs SET status = 'submitted', provider = $4, estimated_credits = $5, provider_request_id = $2, input = input || $3::jsonb WHERE id = $1", [
+        job.id, sent.requestId, json({ start_image_link: link.token, ...(sent.note ? { provider_note: sent.note } : {}) }), provider, estimate,
+      ]);
       await q("UPDATE scenes SET render_status = 'rendering' WHERE id = $1", [scene.id]);
-      await addSpend(p.business_id, Number(job.estimated_credits), now);
-      await audit(job.initiated_by, "render.submitted", "render_job", job.id, { model: model.model_id, attempt: job.attempt_number, estimated_credits: job.estimated_credits });
+      await addSpend(p.business_id, estimate, now);
+      if (provider !== job.provider) await audit("render-service", "render.provider_switched", "render_job", job.id, { model: model.model_id, from: job.provider, to: provider, reason: sent.note ?? null });
+      await audit(job.initiated_by, "render.submitted", "render_job", job.id, { model: model.model_id, provider, attempt: job.attempt_number, estimated_credits: estimate });
       n++;
     } catch (e) {
       await revokePublicLink(link?.token);
@@ -223,7 +229,7 @@ async function pollOne(job: RenderJob, registry: RegistryModel[], now: Date): Pr
   const p = await one<Project>("SELECT * FROM projects WHERE id = $1", [job.project_id]);
   let result;
   try {
-    result = model ? await getAdapter().poll(model, job.provider_request_id!) : { status: "failed" as const, error: "model removed" };
+    result = model ? await getAdapter().poll(model, job.provider_request_id!, job.provider) : { status: "failed" as const, error: "model removed" };
   } catch (e) {
     result = { status: "pending" as const, error: String(e) };
   }
@@ -276,7 +282,7 @@ export async function cancelProjectJobs(projectId: string): Promise<{ cancelled:
       continue;
     }
     const model = registry.find((m) => m.model_id === job.model_id);
-    const ok = model && job.provider_request_id ? await getAdapter().cancel(model, job.provider_request_id, job.status).catch(() => false) : false;
+    const ok = model && job.provider_request_id ? await getAdapter().cancel(model, job.provider_request_id, job.status, job.provider).catch(() => false) : false;
     if (ok) {
       await q("UPDATE render_jobs SET status = 'cancelled', failure_kind = 'cancelled', finished_at = now() WHERE id = $1", [job.id]);
       const p = await one<{ business_id: string }>("SELECT business_id FROM projects WHERE id = $1", [projectId]);

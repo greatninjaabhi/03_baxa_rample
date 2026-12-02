@@ -53,6 +53,9 @@ export default async function Registry({ searchParams }: { searchParams: Promise
                 <tr><td className="muted">Clip length</td><td>{durations(m)}</td></tr>
                 <tr><td className="muted">Output</td><td>{m.resolution}, {m.aspect_ratios.join(", ")}, from the scene&apos;s photo</td></tr>
                 <tr><td className="muted">API</td><td><code>{m.provider}{m.endpoint}</code></td></tr>
+                {(m.request_config as { backup?: { provider: string; submit: { path: string } } }).backup && (
+                  <tr><td className="muted">Backup</td><td><code>{(m.request_config as { backup: { provider: string; submit: { path: string } } }).backup.provider}{(m.request_config as { backup: { provider: string; submit: { path: string } } }).backup.submit.path}</code> <span className="muted">when {m.provider} refuses a job (for example, out of credits)</span></td></tr>
+                )}
                 <tr><td className="muted">Evaluated</td><td>{m.evaluated_on ? `${m.evaluated_on}${m.evaluator ? ` by ${m.evaluator}` : ""}` : "not yet"}</td></tr>
               </tbody>
             </table>

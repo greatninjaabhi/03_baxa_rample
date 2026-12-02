@@ -52,7 +52,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000, sign in as `test@rample.ai` / `baxatest`, fill in the business profile, upload 6+ photos covering 4+ areas, and start a video. Every scene is rendered by a real video model through Higgsfield, so `HIGGSFIELD_API_KEY` is required and every render spends real credits; there is no mock media mode. Without a Claude key, a deterministic stand-in writes the briefs and storyboards; without Instagram keys, a demo connection is used and nothing is posted.
+Open http://localhost:3000, sign in as `test@rample.ai` / `baxatest`, fill in the business profile, upload 6+ photos covering 4+ areas, and start a video. Every scene is rendered by a real video model through Higgsfield or Pika, so `HIGGSFIELD_API_KEY` and/or `PIKA_API_KEY` is required and every render spends real credits; there is no mock media mode. Without a Claude key, a deterministic stand-in writes the briefs and storyboards; without Instagram keys, a demo connection is used and nothing is posted.
 
 Every scene is an AI-animated clip. The registry holds only Kling 4.0, Seedance 2.5 and Wan 3.0 Prime, and Claude picks the best one per scene on quality alone; cost is never a routing factor. There are no still-photo, zoom or pan scenes.
 
@@ -104,6 +104,7 @@ npm run qa-calibrate -- labels.csv qa-calibration.csv
 | --- | --- |
 | Schema (Section 11), DB-enforced consent gate | `db/migrations/0001_init.sql` (render gate dropped in `0006_remove_render_gate.sql`) |
 | Model registry: Kling 4.0, Seedance 2.5, Wan 3.0 Prime (Higgsfield and Pika models only) | `db/migrations/0003_top_models_all_animated.sql` |
+| Gemini Omni 1.2 Flash (Pika), and a Pika backup for each Higgsfield model | `db/migrations/0017_pika_backup_and_gemini_omni.sql` |
 | Fact validator (6.1, 6.2, FR-31.11) | `src/lib/core/facts.ts` |
 | Storyboard hard limits and hook rule (6.4, 6.5, FR-7, FR-33) | `src/lib/core/storyboard-rules.ts` |
 | Routing rules, pick validation, usable rule (5) | `src/lib/core/router-rules.ts` |
@@ -137,7 +138,7 @@ npm run qa-calibrate -- labels.csv qa-calibration.csv
 
 ## Not verified against live services
 
-There were no keys for Claude, Higgsfield, Pika, Shotstack, ElevenLabs, Supabase, or Meta while this was built, so the live adapters are type-checked but untested end to end. The three registry models call the Higgsfield API (`https://api.higgsfield.ai`, `Authorization: Key KEY_ID:KEY_SECRET`) with request bodies taken from Higgsfield's published API references (November 2026); verify with one live render before relying on them. The Instagram adapter follows the Instagram API with Instagram Login; confirm the AI-label parameter name (`IG_AI_FLAG_PARAM`, default `is_ai_generated`) with Meta.
+There were no keys for Claude, Higgsfield, Pika, Shotstack, ElevenLabs, Supabase, or Meta while this was built, so the live adapters are type-checked but untested end to end. The three registry models call the Higgsfield API (`https://api.higgsfield.ai`, `Authorization: Key KEY_ID:KEY_SECRET`) with request bodies taken from Higgsfield's published API references (November 2026); verify with one live render before relying on them. Gemini Omni 1.2 Flash runs through the Pika API (`https://api.dev.pika.art`, `Authorization: Bearer PIKA_API_KEY`); Higgsfield's API does not offer it. Kling 4.0, Seedance 2.5 and Wan 3.0 Prime go to Higgsfield first; when Higgsfield refuses a submit (out of credits, a missing or bad key, a blocked model, a full queue), the same model is sent to Pika instead, and the job records which provider ran it (`render.provider_switched` in the audit log). Pika prices differ from Higgsfield's (per second at 1080p: Kling $0.235, Seedance $0.657, Wan $0.21, Gemini Omni $0.121), and costs are recorded at the provider's price. Models whose provider and backup both lack a key are not offered to Claude. The Pika request bodies follow Pika's catalog (`GET /catalog/apis/{api_id}?expand=inputs`, December 2026). The Instagram adapter follows the Instagram API with Instagram Login; confirm the AI-label parameter name (`IG_AI_FLAG_PARAM`, default `is_ai_generated`) with Meta.
 
 ## Deployment notes
 

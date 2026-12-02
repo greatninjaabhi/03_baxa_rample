@@ -10,6 +10,8 @@ import { localPath, putLocalFile } from "@/lib/server/storage";
 
 /** Model ids listed here fail at the provider, to exercise the fallback path. */
 export const failingModels = new Set<string>();
+/** Model ids listed here act as if Higgsfield is out of credits: the job goes to the Pika backup. */
+export const backupModels = new Set<string>();
 
 export const fakeProvider: ProviderAdapter = {
   async submit(input) {
@@ -27,10 +29,11 @@ export const fakeProvider: ProviderAdapter = {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-    return { requestId };
+    return backupModels.has(input.model.model_id) ? { requestId, provider: "pika", note: "higgsfield refused (403)" } : { requestId };
   },
-  async poll(model, requestId) {
+  async poll(model, requestId, provider) {
     if (requestId.endsWith("_fail")) return { status: "failed", error: `fake provider failure for ${model.model_id}` };
+    if (backupModels.has(model.model_id) && provider !== "pika") return { status: "failed", error: "polled the wrong provider" };
     return { status: "succeeded", output: { storagePath: `fake-renders/${requestId}.mp4` } };
   },
   async cancel() {
