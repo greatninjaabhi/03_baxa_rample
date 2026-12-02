@@ -3,6 +3,7 @@ import { applyCaptionPrefs, fallbackCaption, findBanned, normalizeCaptionPrefs }
 import { verifyDetail, type DetailSources } from "../../core/details";
 import { primaryPhotoBlocked } from "../../core/ideation";
 import { describeUnsupported, validateFacts, type FactSources } from "../../core/facts";
+import { describesFrame, frameTalkProblems } from "../../core/viewer-voice";
 import { canApprove, canEdit, type VersionState } from "../../core/pipeline-rules";
 import { rankModels, sceneCredits, usableModels, validatePick, type RegistryModel } from "../../core/router-rules";
 import { BriefSchema, type Brief, type Caption, type RouterPick, type SceneDraft, type StoryboardDraft } from "../../core/schemas";
@@ -296,22 +297,29 @@ async function writeCaption(p: Project, brief: Brief, scenes: SceneDraft[], sour
   const prefs = normalizeCaptionPrefs(b.caption_prefs);
   let feedback: string[] | undefined;
   let lastProblem = "";
+  let factFailed = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     const c = await ai.caption({ brief, business, scenes, feedback, prefs, instruction: opts.instruction ?? null, context: ideaContextFor(p) });
     const shaped = applyCaptionPrefs(c.caption, c.hashtags, prefs);
     const banned = findBanned(`${shaped.caption} ${shaped.hashtags.join(" ")}`, prefs.banned);
     const r = validateFacts([{ field: "caption", text: shaped.caption }, { field: "hashtags", text: shaped.hashtags.join(" ") }], sources);
-    if (r.ok && !banned.length) return { caption: shaped };
-    feedback = [...(r.ok ? [] : [describeUnsupported(r.unsupported)]), ...(banned.length ? [`the caption uses ${banned.map((x) => `"${x}"`).join(", ")}, which the owner never wants used`] : [])];
+    const narrates = describesFrame(shaped.caption);
+    if (r.ok && !banned.length && !narrates) return { caption: shaped };
+    factFailed = !r.ok;
+    feedback = [
+      ...(r.ok ? [] : [describeUnsupported(r.unsupported)]),
+      ...(banned.length ? [`the caption uses ${banned.map((x) => `"${x}"`).join(", ")}, which the owner never wants used`] : []),
+      ...(narrates ? ["the caption describes what is in the video; speak to the viewer instead (what they get, why it matters, what to do)"] : []),
+    ];
     lastProblem = feedback.join("; ");
   }
-  if (p.origin === "auto" && !/never wants/.test(lastProblem)) throw new ValidationFailure([`Caption failed the fact check twice: ${lastProblem}`]);
+  if (p.origin === "auto" && factFailed) throw new ValidationFailure([`Caption failed the fact check twice: ${lastProblem}`]);
   const safeTags = ["#smallbusiness", "#shoplocal"].filter((t) => !findBanned(t.slice(1), prefs.banned).length);
   const plain = applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), safeTags, { ...prefs, banned: [] });
   // The fallback must also be clean; if the signature itself breaks a rule, drop it.
   const plainOk = validateFacts([{ field: "caption", text: plain.caption }], sources).ok && !findBanned(plain.caption, prefs.banned).length;
   const fallback = plainOk ? plain : applyCaptionPrefs(fallbackCaption(business.name, brief.call_to_action), safeTags, { ...prefs, signature: "", banned: [] });
-  return { caption: fallback, warning: "The suggested caption broke one of your caption rules, so a plain caption was used. Edit it before posting." };
+  return { caption: fallback, warning: factFailed || /never wants/.test(lastProblem) ? "The suggested caption broke one of your caption rules, so a plain caption was used. Edit it before posting." : "The suggested caption described the video instead of talking to viewers, so a plain caption was used. Edit it before posting." };
 }
 
 /** AM4-12: "Regenerate caption" with an optional one-line instruction; a new Claude call billed to the project. */
@@ -344,13 +352,24 @@ export class ValidationFailure extends Error {
 async function buildDraft(p: Project, brief: Brief, produce: (feedback?: string[]) => Promise<StoryboardDraft>): Promise<BuildResult> {
   const sources = await factSourcesForProject(p);
   let feedback: string[] | undefined;
+  // A valid draft whose words narrate the picture is kept in case the rewrite fails validation.
+  let valid: { draft: StoryboardDraft; check: Awaited<ReturnType<typeof checkDraft>> } | null = null;
+  const finish = async (draft: StoryboardDraft, check: Awaited<ReturnType<typeof checkDraft>>): Promise<BuildResult> => {
+    const cap = await writeCaption(p, brief, check.scenes, sources);
+    return { draft: { ...draft, scenes: check.scenes }, warnings: cap.warning ? [...check.warnings, cap.warning] : check.warnings, caption: cap.caption };
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     const draft = await produce(feedback);
     const check = await checkDraft(p, brief, draft, sources);
     if (check.errors.length === 0) {
-      const cap = await writeCaption(p, brief, check.scenes, sources);
-      return { draft: { ...draft, scenes: check.scenes }, warnings: cap.warning ? [...check.warnings, cap.warning] : check.warnings, caption: cap.caption };
+      // Words that narrate the picture instead of speaking to the viewer get one rewrite.
+      const talk = attempt === 0 ? frameTalkProblems(check.scenes) : [];
+      if (!talk.length) return finish(draft, check);
+      valid = { draft, check };
+      feedback = talk;
+      continue;
     }
+    if (valid) return finish(valid.draft, valid.check);
     feedback = check.errors;
   }
   throw new ValidationFailure(feedback ?? ["Storyboard failed validation."]);

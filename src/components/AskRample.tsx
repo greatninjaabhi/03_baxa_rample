@@ -2,6 +2,7 @@ import { ChipFill } from "./ChipFill";
 import { Form } from "./Form";
 import { Icon } from "./Icon";
 import { Submit } from "./Submit";
+import { PausedNote } from "./Progress";
 import type { PendingEdit } from "@/lib/server/pipeline/editor";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -12,7 +13,7 @@ const label = (x: string) => x.replace(/_/g, " ");
  * exactly what it will do (and any cost), then the owner applies or discards it.
  * Used on the video page and in the Advanced editor; only what changes is redone.
  */
-export function AskRample({ projectId, pending, off, back, simple }: { projectId: string; pending: PendingEdit | null; off: boolean; back: string; simple?: boolean }) {
+export function AskRample({ projectId, pending, off, back, simple, paused }: { projectId: string; pending: PendingEdit | null; off: boolean; back: string; simple?: boolean; paused?: boolean }) {
   const boxId = simple ? "instruction-simple" : "instruction";
   return (
     <section className="card stack ask-box" id="ask">
@@ -20,6 +21,7 @@ export function AskRample({ projectId, pending, off, back, simple }: { projectId
         <h3 style={simple ? { fontSize: 22 } : undefined}>{simple ? "Want to change something?" : "Ask Rample"}</h3>
         <span className="pill-ai"><Icon name="sparkle" size="sm" /> AI</span>
       </div>
+      {paused && <PausedNote />}
       {pending ? (
         <div className="stack">
           <div className="small muted">You asked: “{pending.instruction}”</div>
@@ -53,12 +55,12 @@ export function AskRample({ projectId, pending, off, back, simple }: { projectId
             <Form action="editorApplyPlanAction">
               <input type="hidden" name="project_id" value={projectId} />
               <input type="hidden" name="back" value={back} />
-              <Submit className="primary lg" confirm={pending.rerender.length ? `Make this change? It re-makes ${pending.rerender.length} scene(s), about ${usd(pending.rerender.reduce((t, r) => t + r.cost, 0))}.` : undefined}>Make this change</Submit>
+              <Submit className="primary lg" disabled={off} confirm={pending.rerender.length ? `Make this change? It re-makes ${pending.rerender.length} scene(s), about ${usd(pending.rerender.reduce((t, r) => t + r.cost, 0))}.` : undefined}>Make this change</Submit>
             </Form>
             <Form action="editorDiscardPlanAction">
               <input type="hidden" name="project_id" value={projectId} />
               <input type="hidden" name="back" value={back} />
-              <Submit className="ghost">Never mind</Submit>
+              <Submit className="ghost" disabled={off}>Never mind</Submit>
             </Form>
           </div>
         </div>
@@ -69,9 +71,11 @@ export function AskRample({ projectId, pending, off, back, simple }: { projectId
           <label htmlFor={boxId} className="muted" style={{ fontWeight: 400 }}>
             Type it the way you would tell a person, for example “make the words bigger” or “say Walk-ins welcome at the end”. Rample shows you the change and any cost before doing it.
           </label>
-          <textarea id={boxId} name="instruction" maxLength={600} required disabled={off} placeholder="What should change?" />
-          {simple && <ChipFill target={boxId} chips={["Bigger words", "Shorter voiceover", "Friendlier voice", "Show the price", "One voiceover for the whole video", "Redo scene 2"]} />}
-          <div className="row"><Submit className="primary lg"><Icon name="send" size="sm" /> Show me the change</Submit></div>
+          <fieldset disabled={off} className="stack plain">
+            <textarea id={boxId} name="instruction" maxLength={600} required placeholder="What should change?" />
+            {simple && <ChipFill target={boxId} chips={["Bigger words", "Shorter voiceover", "Friendlier voice", "Show the price", "One voiceover for the whole video", "Redo scene 2"]} />}
+            <div className="row"><Submit className="primary lg"><Icon name="send" size="sm" /> Show me the change</Submit></div>
+          </fieldset>
         </Form>
       )}
     </section>

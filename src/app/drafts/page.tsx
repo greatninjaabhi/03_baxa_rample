@@ -6,6 +6,7 @@ import { Page } from "@/components/Page";
 import { requireUser } from "@/lib/server/auth";
 import { needsYou, NEEDS_YOU_TEXT, studioProjects, studioVideos, type StudioVideo } from "@/lib/server/studio";
 import { badgeClass, fmtDate, STATUS_LABEL, thumbUrl } from "@/lib/server/views";
+import { ProgressBar, Spinner } from "@/components/Progress";
 
 const MAKING = ["brief", "storyboard", "rendering", "qa", "assembling"];
 const HOW = (origin: string) => (origin === "auto" ? "Auto-posting" : origin === "suggested" ? "From an idea" : "Made by you");
@@ -20,6 +21,8 @@ export default async function MyVideos({ searchParams }: { searchParams: Promise
   const posted = videos.filter((v) => v.publish_state === "posted");
   const notPosted = videos.filter((v) => v.publish_state !== "posted" && !waitingIds.has(v.project_id));
   const busy = projects.some((p) => ["rendering", "assembling", "qa"].includes(p.status));
+  // Finished videos that Rample is updating right now (after an edit).
+  const updating = new Set(projects.filter((p) => ["rendering", "assembling", "qa"].includes(p.status)).map((p) => p.id));
   const thumb = (v: StudioVideo, badge: React.ReactNode, extra?: React.ReactNode) => (
     <div key={v.id}>
       <Link href={`/projects/${v.project_id}`} className="vthumb">
@@ -51,7 +54,9 @@ export default async function MyVideos({ searchParams }: { searchParams: Promise
                   <img className="todo-media" src={thumbUrl(w.poster)} alt="" />
                 ) : <span className="todo-media" />}
                 <div className="todo-text">
-                  <span className={w.kind === "problem" || w.kind === "post_failed" ? "badge bad" : "badge warn"}>{t.badge}</span>
+                  {updating.has(w.projectId)
+                    ? <span className="badge accent inline-wait"><Spinner size={12} /> Updating…</span>
+                    : <span className={w.kind === "problem" || w.kind === "post_failed" ? "badge bad" : "badge warn"}>{t.badge}</span>}
                   <h3>{t.line(w.title)}</h3>
                   <p>{t.sub}</p>
                 </div>
@@ -68,7 +73,8 @@ export default async function MyVideos({ searchParams }: { searchParams: Promise
           <div className="vthumbs">
             {making.map((p) => (
               <Link key={p.id} href={`/projects/${p.id}`} className="vthumb">
-                <div className="vimg" style={{ display: "grid", placeItems: "center", color: "var(--muted)" }}><Icon name="refresh" size="lg" /></div>
+                <div className="vimg" style={{ display: "grid", placeItems: "center", color: "var(--muted)" }}><Spinner size={34} label="Being made" /></div>
+                <ProgressBar label={`${p.title} is being made`} />
                 <div className="vt">{p.title}</div>
                 <div className="vs"><span className={badgeClass(p.status)}>{STATUS_LABEL[p.status] ?? p.status}</span></div>
               </Link>
@@ -81,7 +87,8 @@ export default async function MyVideos({ searchParams }: { searchParams: Promise
       {notPosted.length === 0 ? <div className="empty">Finished videos you haven’t posted show up here.</div> : (
         <div className="vthumbs">
           {notPosted.map((v) => thumb(v,
-            v.job_status === "queued" || v.job_status === "publishing" || v.publish_state === "approved" ? <span className="badge accent">Posting soon</span>
+            updating.has(v.project_id) ? <span className="badge accent inline-wait"><Spinner size={12} /> Updating…</span>
+            : v.job_status === "queued" || v.job_status === "publishing" || v.publish_state === "approved" ? <span className="badge accent">Posting soon</span>
               : <span className={badgeClass(v.publish_state)}>{STATUS_LABEL[v.publish_state] ?? v.publish_state}</span>,
             <div className="small muted" style={{ marginTop: 4 }}>{fmtDate(v.created_at)}</div>,
           ))}

@@ -271,11 +271,14 @@ export const mockAi: Ai = {
   async caption(input) {
     if (mockHooks.caption) return mockHooks.caption(input);
     const { brief, business, prefs, instruction } = input;
-    const lead = brief.offer ?? brief.goal.replace(/^Show off [^:]*: /, "");
-    const tag = (business.business_type || "local").toLowerCase().replace(/[^a-z0-9]/g, "");
+    // Spoken to the viewer: a reason to care, then what to do. Never a description of the video.
+    const kind = (business.business_type || "local spot").toLowerCase();
+    const tag = kind.replace(/[^a-z0-9]/g, "");
     const emoji = prefs.emoji === "many" ? " ✨🔥" : prefs.emoji === "few" ? " ✨" : "";
     const target = { short: 125, medium: 300, long: 600 }[prefs.length];
-    let caption = `${lead.slice(0, 200)}${business.name ? ` at ${business.name}` : ""}.${emoji} ${brief.call_to_action}.`;
+    const at = business.name ? ` at ${business.name}` : "";
+    const lead = brief.offer ? `${brief.offer.slice(0, 160).replace(/[.!]+$/, "")}${at}. Treat yourself` : `Looking for a ${kind} you'll love? You'll feel right at home${at}`;
+    let caption = `${lead}.${emoji} ${brief.call_to_action}.`;
     if (instruction && /longer/i.test(instruction)) caption = `${caption} Come see us.`;
     if (prefs.length === "long") caption = `${caption} We would love to see you soon.`;
     return { caption: caption.slice(0, target), hashtags: [`#${tag || "local"}`, "#smallbusiness", "#shoplocal"] };

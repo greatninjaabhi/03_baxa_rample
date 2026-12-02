@@ -7,6 +7,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useRef, useState } from "react";
 import { currentHref, runAction, type ActionName } from "@/lib/client/run-action";
+import { ProgressBar, Spinner } from "./Progress";
 
 interface FormState {
   pending: boolean;
@@ -31,6 +32,8 @@ export function Form({ action, onDone, children, ...rest }: Props) {
   const router = useRouter();
   const [state, setState] = useState<FormState>({ pending: false, submitter: null });
   const [error, setError] = useState<string | null>(null);
+  // True while this form's action runs and it has other buttons or boxes that are paused meanwhile.
+  const [pausedOthers, setPausedOthers] = useState(false);
   const busy = useRef(false);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -46,6 +49,8 @@ export function Form({ action, onDone, children, ...rest }: Props) {
     // Buttons that are not <Submit> still show a spinner and cannot be pressed twice.
     const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(`button[type=submit]`)).filter((b) => b.form === form && !b.disabled);
     buttons.forEach((b) => (b.disabled = true));
+    const fields = Array.from(form.elements).filter((el) => el instanceof HTMLElement && el.matches("textarea, select, input:not([type=hidden])") && !(el as HTMLInputElement).disabled);
+    setPausedOthers(buttons.some((b) => b !== submitter) || fields.length > 0);
     submitter?.setAttribute("data-loading", "");
     form.setAttribute("aria-busy", "true");
     try {
@@ -60,6 +65,7 @@ export function Form({ action, onDone, children, ...rest }: Props) {
       submitter?.removeAttribute("data-loading");
       form.removeAttribute("aria-busy");
       setState({ pending: false, submitter: null });
+      setPausedOthers(false);
     }
   }
 
@@ -67,6 +73,15 @@ export function Form({ action, onDone, children, ...rest }: Props) {
     <FormContext.Provider value={state}>
       <form {...rest} onSubmit={onSubmit}>
         {children}
+        {state.pending && pausedOthers && (
+          <div className="form-wait" role="status" aria-live="polite">
+            <Spinner />
+            <div className="grow">
+              <strong>Working on it…</strong> The other buttons in this section are paused until it finishes.
+              <ProgressBar label="Working" />
+            </div>
+          </div>
+        )}
         {error && <div className="alert error small form-error" role="alert">{error}</div>}
       </form>
     </FormContext.Provider>

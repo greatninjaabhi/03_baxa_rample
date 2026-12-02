@@ -2,6 +2,7 @@
 // Uploads photos one at a time (each request stays under the host's 4.5 MB body limit)
 // and shrinks very large JPEG/PNG/WebP files in the browser first. Formats the browser
 // cannot decode (HEIC on most browsers) are sent as they are.
+import { ProgressBar, Spinner } from "./Progress";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { currentHref, runAction } from "@/lib/client/run-action";
@@ -31,6 +32,7 @@ async function shrink(file: File): Promise<{ blob: Blob; name: string }> {
 export function UploadPhotos({ minShortSide }: { minShortSide: number }) {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ n: number; of: number } | null>(null);
   const router = useRouter();
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -45,6 +47,7 @@ export function UploadPhotos({ minShortSide }: { minShortSide: number }) {
     const failed: string[] = [];
     for (const [i, file] of files.entries()) {
       setStatus(`Uploading and tagging photo ${i + 1} of ${files.length}…`);
+      setDone({ n: i, of: files.length });
       const { blob, name } = await shrink(file);
       const one = new FormData();
       one.set("photo", blob, name);
@@ -61,6 +64,7 @@ export function UploadPhotos({ minShortSide }: { minShortSide: number }) {
     const r = await runAction("finishUploadAction", done);
     setBusy(false);
     setStatus(null);
+    setDone(null);
     form.reset();
     if (currentHref() === from) router.push(r.location ?? "/onboarding");
     else router.refresh();
@@ -75,7 +79,8 @@ export function UploadPhotos({ minShortSide }: { minShortSide: number }) {
       <label className="row"><input type="checkbox" name="customer_face" disabled={busy} /> These photos show a customer&apos;s face.</label>
       <label className="row"><input type="checkbox" name="consent" disabled={busy} /> The customer shown has consented to marketing use.</label>
       <p className="small muted">Photos showing a customer&apos;s face are never used in a video unless consent is marked. Photos that are too small (under {minShortSide} pixels on the short side) are kept out of videos.</p>
-      {status && <p className="small" role="status">{status}</p>}
+      {status && <p className="small inline-wait" role="status">{busy && <Spinner size={16} />}{status}</p>}
+      {busy && done && <ProgressBar value={Math.round(((done.n + 0.5) / done.of) * 100)} label="Uploading photos" />}
       <div><button type="submit" className="primary lg" disabled={busy} data-loading={busy ? "" : undefined}>{busy ? "Uploading…" : "Upload photos"}</button></div>
     </form>
   );

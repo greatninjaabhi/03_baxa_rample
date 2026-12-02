@@ -6,6 +6,7 @@ import { Icon } from "@/components/Icon";
 import { Page } from "@/components/Page";
 import { Submit } from "@/components/Submit";
 import { AskRample } from "@/components/AskRample";
+import { PausedNote, ProgressBar, UpdatingNotice } from "@/components/Progress";
 import { CaptionDesigner } from "@/components/CaptionDesigner";
 import { getBusiness } from "@/lib/server/repo";
 import { photoEligibility } from "@/lib/core/automation-rules";
@@ -55,7 +56,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
     >
       <AutoRefresh active={busy} />
       <Flash searchParams={sp} />
-      {locked && <div className="alert info">{locked}</div>}
+      {busy ? <UpdatingNotice /> : locked && <div className="alert info">{locked}</div>}
       {p.failure_reason && !locked && <div className="alert error">{p.failure_reason}</div>}
       <p className="small muted editor-note">
         <Icon name="info" size="sm" /> Only what you change is redone. Text, captions, style and voiceover changes reuse every animated scene, so they cost no video credits.
@@ -65,13 +66,14 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
       <div className="split narrow-side">
         <div>
           {/* Ask Rample */}
-          <AskRample projectId={id} pending={pending} off={off} back={`${back}/editor`} />
+          <AskRample projectId={id} pending={pending} off={off} paused={busy} back={`${back}/editor`} />
 
           {/* Voiceover */}
           <Form action="editorSaveAction" className="card stack" id="voiceover">
             <input type="hidden" name="project_id" value={id} />
             <input type="hidden" name="note" value="Edited the voiceover" />
             <h3>Voiceover</h3>
+            {busy && <PausedNote />}
             <fieldset disabled={off} className="stack plain">
               <div className="radio-row">
                 <label><input type="radio" name="voice_mode" value="continuous" defaultChecked={voiceMode === "continuous"} /> One voiceover across the whole video <span className="muted small">(smooth, no pauses between scenes)</span></label>
@@ -99,6 +101,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
             <input type="hidden" name="note" value="Edited the on-screen text" />
             <h3>Words on the video</h3>
             <p className="small muted" style={{ margin: 0 }}>Choose how the words look and move. The preview shows exactly what the video will show. Saving only re-assembles the video: no scene is re-made.</p>
+            {busy && <PausedNote />}
             <fieldset disabled={off} className="stack plain">
               <CaptionDesigner
                 initial={style}
@@ -129,7 +132,8 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
                 <>
                   <Form action="editorSaveAction" className="stack">
                     <input type="hidden" name="project_id" value={id} />
-                    <fieldset disabled={off} className="stack plain">
+                    {busy && <PausedNote />}
+            <fieldset disabled={off} className="stack plain">
                       <textarea name="caption" defaultValue={fv.caption} maxLength={2200} aria-label="Caption" />
                       <input name="hashtags" type="text" defaultValue={fv.hashtags.join(" ")} aria-label="Hashtags" />
                       <div className="row"><Submit className="primary">Save caption</Submit></div>
@@ -149,6 +153,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
           {/* Scenes */}
           <div className="card stack" id="scenes">
             <h3>Scenes</h3>
+            {busy && <PausedNote />}
             <p className="small muted" style={{ margin: 0 }}>Redo a scene for a fresh take, or replace it with a new description or photo. Only that scene is re-animated.</p>
             {scenes.map((s) => {
               const clip = s.clip_path ? signedUrl(s.clip_path, 3600) : null;
@@ -164,7 +169,7 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
                       <input type="hidden" name="project_id" value={id} />
                       <input type="hidden" name="scene_order" value={s.scene_order} />
                       <input type="hidden" name="op" value="redo" />
-                      <Submit className="outline sm" confirm={`Re-animate scene ${s.scene_order} for a fresh take? About ${usd(cost)}; every other scene is reused.`}><Icon name="refresh" size="sm" /> Redo this scene</Submit>
+                      <Submit className="outline sm" disabled={off} confirm={`Re-animate scene ${s.scene_order} for a fresh take? About ${usd(cost)}; every other scene is reused.`}><Icon name="refresh" size="sm" /> Redo this scene</Submit>
                       <span className="small muted">about {usd(cost)}</span>
                     </Form>
                     <details>
@@ -173,7 +178,8 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
                         <input type="hidden" name="project_id" value={id} />
                         <input type="hidden" name="scene_order" value={s.scene_order} />
                         <input type="hidden" name="op" value="replace" />
-                        <fieldset disabled={off} className="stack plain">
+                        {busy && <PausedNote />}
+            <fieldset disabled={off} className="stack plain">
                           <label htmlFor={`desc_${s.scene_order}`}>What the new scene shows and how it moves</label>
                           <textarea id={`desc_${s.scene_order}`} name="description" maxLength={600} placeholder={s.motion_prompt} />
                           <label htmlFor={`photo_${s.scene_order}`}>Photo</label>
@@ -197,9 +203,10 @@ export default async function EditorPage({ params, searchParams }: { params: Pro
             {fv?.file_path ? (
               <video src={signedUrl(fv.file_path, 3600) ?? undefined} poster={signedUrl(fv.poster_path, 3600) ?? undefined} controls playsInline preload="metadata" />
             ) : <div className="summary-media" />}
+            {busy && <ProgressBar label="Updating the video" />}
             <div className="player-foot">
               <strong>{p.title}</strong>
-              <span className="small muted">{busy ? "Updating…" : `${Math.round(runtime)}s · ${scenes.length} scenes · ${voiceMode === "continuous" ? "one voiceover" : "a line per scene"}`}</span>
+              <span className="small muted">{busy ? "Updating the video…" : `${Math.round(runtime)}s · ${scenes.length} scenes · ${voiceMode === "continuous" ? "one voiceover" : "a line per scene"}`}</span>
             </div>
           </div>
         </aside>

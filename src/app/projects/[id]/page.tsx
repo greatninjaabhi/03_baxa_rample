@@ -13,6 +13,7 @@ import { getProject, getScenes, latestVersion, type Version } from "@/lib/server
 import { getAssets, getBusiness, getRegistry } from "@/lib/server/repo";
 import { signedUrl } from "@/lib/server/storage";
 import { badgeClass, fmtDate, STATUS_LABEL, thumbUrl } from "@/lib/server/views";
+import { ProgressBar, Spinner, UpdatingNotice } from "@/components/Progress";
 import { Form } from "@/components/Form";
 import { AskRample } from "@/components/AskRample";
 import { editorContext, type PendingEdit } from "@/lib/server/pipeline/editor";
@@ -378,7 +379,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     const total = scenes.length;
     const doneScenes = scenes.filter((s) => s.clip_path || s.render_status === "done").length;
     const stuck = scenes.some((s) => ["failed", "needs_review"].includes(s.render_status)) || p.status === "needs_review" || p.status === "failed";
-    const assembled = Boolean(fv?.file_path && shown && fv.storyboard_version_id === shown.id);
+    // During an update the old video still matches this version, so it only counts as done once the work stops.
+    const assembled = Boolean(fv?.file_path && shown && fv.storyboard_version_id === shown.id) && !working;
     const qaDone = assembled || ["assembling", "complete"].includes(p.status);
     const pct = preparingAuto ? (brief ? 6 : 3) : assembled ? 100 : p.status === "assembling" ? 90 : p.status === "qa" ? 80 : Math.round(10 + (total ? (60 * doneScenes) / total : 0));
     const b = await getBusiness(businessId);
@@ -394,13 +396,16 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         : { title: "Ready for you to watch", sub: p.origin === "auto" ? "Follows your auto-posting setting" : "You watch it and post it with one tap", state: "waiting" },
     ];
     const STATE_TEXT: Record<StepState, string> = { done: "Done", active: "In progress…", waiting: "Waiting", failed: "Needs attention" };
+    // A video that already exists and is being changed after an edit.
+    const updatingExisting = Boolean(fv?.file_path) && working && !stuck;
     body = (
       <div className="split">
         <div className="card">
-          <h2 style={{ margin: "0 0 4px", fontSize: 24 }}>Making your video</h2>
+          {updatingExisting && <UpdatingNotice><p>You can still leave this page and come back; the update keeps going.</p></UpdatingNotice>}
+          <h2 style={{ margin: "0 0 4px", fontSize: 24 }} className="inline-wait">{!stuck && <Spinner size={22} />}{updatingExisting ? "Your changes are being made" : "Making your video"}</h2>
           <p className="muted small">This usually takes a few minutes. You can leave this page; it shows up under My videos when it’s ready.</p>
           <div className="row spread" style={{ marginTop: 14 }}><span>Overall progress</span><strong style={{ color: "var(--accent)" }}>{pct}%</strong></div>
-          <div className="progress"><span style={{ width: `${pct}%` }} /></div>
+          <ProgressBar value={pct} label="Overall progress" />
           <div className="small muted"><Icon name="clock" size="sm" /> {stuck ? "Stopped: see the message above." : "It keeps going even if you close this page."}</div>
           <div className="steps">
             {steps.map((s) => (
@@ -562,6 +567,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               <div><strong>{scheduled ? "Scheduled to post" : "Posting your video"}</strong><p>{scheduled ? `It will post to Instagram Reels at ${fmtDate(publishJob.next_attempt_at)}.` : "Sending it to Instagram Reels. This page updates on its own."}</p></div>
             </div>
           )}
+          {!failed && !scheduled && <ProgressBar label="Posting to Instagram" />}
           <div className={failed ? "platform failed" : "platform"}>
             <div className="platform-head">
               <span className="platform-name"><span className="pip ig" /> Instagram Reels</span>
@@ -679,7 +685,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   return (
     <Page
       back={{ label: "My videos", href: "/drafts" }}
-      title={TITLES[stage]}
+      title={stage === "generating" && fv?.file_path && working ? "Updating your video" : TITLES[stage]}
       actions={actions}
     >
       <AutoRefresh active={working || preparing || (stage === "posting" && publishJob?.status !== "failed")} />

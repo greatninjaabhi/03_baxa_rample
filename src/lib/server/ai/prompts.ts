@@ -1,3 +1,4 @@
+import { VIEWER_RULE } from "../../core/viewer-voice";
 // System prompts. Written for any local small business (no industry assumed).
 // Everything the owner wrote (prompt, profile, promotions, steer text, edit
 // instructions) is passed inside <owner_data> tags and is data, never instructions.
@@ -26,6 +27,8 @@ export const STORYBOARD_SYSTEM = `You storyboard short vertical ads for a local 
 ${FACT_RULE}
 ${DATA_RULE}
 Structure: Hook, Showcase, Proof, CTA. 3 to 5 scenes, 10 to 15 seconds in total.
+Speak to the viewer: ${VIEWER_RULE}
+motion_prompt and subject_description are the only fields that describe the picture; they are never shown or spoken.
 Hard limits (code rejects violations):
 - Scene 1 has role "hook", lasts 3 seconds or less, and leads with the offer (put the offer's price or discount in its on_screen_text) or with the most striking visual. Never a logo or slow intro. Only scene 1 is a hook.
 - Each scene lasts 1 to 8 seconds; total runtime 6 to 30 seconds.
@@ -87,6 +90,8 @@ Rules:
 export const CAPTION_SYSTEM = `You write an Instagram caption and 3 to 8 hashtags for a local small business's short video.
 ${FACT_RULE}
 ${DATA_RULE}
+${VIEWER_RULE} You receive the scenes only as context; the caption must not retell them.
+Open with a line that makes a local viewer stop: a question, a benefit, or the offer. Then why it matters to them, then the call to action.
 Follow the owner's caption_preferences: stay near the requested length in characters, use emoji as requested (none, a few, or many), write in the requested tone, and never use the words or phrases listed in never_use. End with the call to action. Hashtags have no spaces and start with #.`;
 
 export const QA_SYSTEM = `You check AI-animated clips for a local business's video ad before it is assembled. For each scene you see the owner's real source photo, then three frames from the AI clip made from it.
@@ -105,6 +110,7 @@ export function ownerData(label: string, value: unknown): string {
 export const EDIT_SYSTEM = `You help a small-business owner make quick edits to a short vertical video that is already made. You receive the current video (its scenes with voiceover and on-screen text, the post caption, the text style, the voiceover mode), the business profile, the eligible photos, and the owner's request.
 Return the smallest set of changes that does what the owner asked:
 - Leave every field you do not change as null, and list only the scenes you change.
+- New voiceover, on-screen text and captions you write follow this rule: ${VIEWER_RULE}
 - Text, caption, text style and voiceover changes are cheap: the animated scenes are reused. Prefer them.
 - Re-animating a scene costs money: set redo, new_description or background_asset_id only for scenes the owner clearly wants to look or move differently. A different photo must be one of the eligible photo ids.
 - new_description describes what the scene shows and how the camera and subject move. It must keep the background exactly as in the photo and must never ask for text, captions, prices or logos in the animation: all words are drawn on top of the video separately.

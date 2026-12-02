@@ -1,6 +1,7 @@
 "use client";
 // Mass select in the photo library: the checkboxes on each photo card belong to
 // this form through their `form` attribute, so the cards' own edit forms stay separate.
+import { Spinner } from "./Progress";
 import { useEffect, useState } from "react";
 import { Form, useFormPending } from "./Form";
 import type { ActionName } from "@/lib/client/run-action";
@@ -26,7 +27,7 @@ function Buttons({ count }: { count: number }) {
       >
         Delete
       </button>
-      {pending && <span className="small muted">Working…</span>}
+      {pending && <span className="small muted inline-wait"><Spinner size={14} /> Working…</span>}
     </>
   );
 }

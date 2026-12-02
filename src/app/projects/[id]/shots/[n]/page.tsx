@@ -1,3 +1,4 @@
+import { UpdatingNotice } from "@/components/Progress";
 import Link from "next/link";
 import { ChipFill } from "@/components/ChipFill";
 import { Flash } from "@/components/Flash";
@@ -75,7 +76,7 @@ export default async function EditShot({ params, searchParams }: { params: Promi
       }
     >
       <Flash searchParams={sp} />
-      {!editable && (
+      {!editable && ["rendering", "assembling", "qa"].includes(p.status) ? <UpdatingNotice /> : !editable && (
         <div className="alert info">
           {latest && shown.id !== latest.id ? <>You are viewing version {shown.version}. Only the latest version (v{latest.version}) can be edited. <Link href={`/projects/${id}/shots/${order}`}>Edit the latest</Link></>
             : p.origin === "auto" ? "Auto-posting videos are not changed scene by scene here. Use the Advanced editor once the video is made."
