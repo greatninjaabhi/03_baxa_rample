@@ -21,7 +21,7 @@ Object.assign(process.env, {
 
 const db = await import("@/lib/server/db");
 const { setAdapter } = await import("@/lib/server/providers");
-const { fakeProvider, failingModels, backupModels, brokeModels } = await import("./support/fake-provider");
+const { fakeProvider, failingModels, brokeModels } = await import("./support/fake-provider");
 const usage = await import("@/lib/server/usage");
 setAdapter(fakeProvider);
 const { createUser, login, userForSession } = await import("@/lib/server/accounts");
@@ -167,23 +167,14 @@ describe("Manual Mode", () => {
     const latest = (await sb.latestVersion(projectId))!;
     const scenes = await sb.getScenes(latest.id);
     const firstAnimated = scenes.find((s) => s.treatment === "animate")!;
-    failingModels.add(firstAnimated.model_id!);
-    // The fallback model's provider is "out of credits", so it runs on the Pika backup.
-    // Make the fallback a Higgsfield model so the switch to its Pika backup is exercised.
-    const hfFallback = ["kling-4-0", "seedance-2-5", "wan-3-0-prime"].find((m) => m !== firstAnimated.model_id)!;
+    // Higgsfield takes the first animated scene and then fails it for lack of credits. Its fallback is
+    // another Higgsfield model, which would fail the same way, so the scene goes to Gemini Omni on Pika instead.
+    const hfFirst = ["kling-4-0", "seedance-2-5", "wan-3-0-prime"].includes(firstAnimated.model_id!) ? firstAnimated.model_id! : "kling-4-0";
+    const hfFallback = ["kling-4-0", "seedance-2-5", "wan-3-0-prime"].find((m) => m !== hfFirst)!;
+    firstAnimated.model_id = hfFirst;
     firstAnimated.fallback_model_ids = [hfFallback];
-    await db.q("UPDATE scenes SET fallback_model_ids = $2 WHERE id = $1", [firstAnimated.id, JSON.stringify([hfFallback])]);
-    backupModels.add(hfFallback);
-    // Another scene's Higgsfield model accepts the job and then fails for lack of credits:
-    // the same job is retried on the Pika backup, without using up a fallback attempt.
-    const brokeScene = scenes.find((s) => s.treatment === "animate" && s.id !== firstAnimated.id);
-    const brokeModel = ["kling-4-0", "seedance-2-5", "wan-3-0-prime"].find((m) => m !== firstAnimated.model_id && m !== hfFallback)!;
-    if (brokeScene) {
-      brokeScene.model_id = brokeModel;
-      await db.q("UPDATE scenes SET model_id = $2, fallback_model_ids = '[]' WHERE id = $1", [brokeScene.id, brokeModel]);
-      brokeModels.add(brokeModel);
-    }
-    expect(brokeScene).toBeTruthy();
+    await db.q("UPDATE scenes SET model_id = $2, fallback_model_ids = $3 WHERE id = $1", [firstAnimated.id, hfFirst, JSON.stringify([hfFallback])]);
+    brokeModels.add(hfFirst);
     // No credits before approval.
     expect((await db.q("SELECT * FROM render_jobs WHERE project_id = $1", [projectId])).length).toBe(0);
     await sb.approveVersion(projectId, businessId, latest.version, owner.id);
@@ -193,24 +184,14 @@ describe("Manual Mode", () => {
     process.env.DRIVE_TICK_MS = "0";
     expect(await drive.driveProject(projectId, Date.now() + 10 * 60_000)).toBe(false);
     expect((await sb.getProject(projectId)).status).toBe("complete");
-    failingModels.clear();
+    brokeModels.clear();
     const jobs = await db.q<any>("SELECT * FROM render_jobs WHERE scene_id = $1 ORDER BY attempt_number", [firstAnimated.id]);
-    expect(jobs[0].status).toBe("failed");
-    expect(jobs[0].failure_kind).toBe("provider");
-    expect(jobs[1].model_id).toBe(firstAnimated.fallback_model_ids[0]);
-    expect(jobs[1].status).toBe("succeeded");
-    expect(jobs[1].provider).toBe("pika");
-    const fbModel = (await (await import("@/lib/server/repo")).getRegistry()).find((m) => m.model_id === jobs[1].model_id)!;
-    expect(Number(jobs[1].credits_used)).toBeCloseTo(fakeProvider.cost(fbModel, Number(firstAnimated.duration_s), "pika"), 3);
-    expect((await db.q("SELECT 1 FROM audit_events WHERE action = 'render.provider_switched' AND record_id = $1", [jobs[1].id])).length).toBe(1);
-    backupModels.clear();
-    if (brokeScene) {
-      brokeModels.clear();
-      const bj = await db.q<any>("SELECT * FROM render_jobs WHERE scene_id = $1", [brokeScene.id]);
-      expect(bj).toHaveLength(1);
-      expect(bj[0]).toMatchObject({ status: "succeeded", provider: "pika", attempt_number: 1 });
-      expect((await db.q("SELECT 1 FROM audit_events WHERE action = 'render.out_of_credits_retry' AND record_id = $1", [bj[0].id])).length).toBe(1);
-    }
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({ status: "failed", failure_kind: "provider", provider: "higgsfield" });
+    expect(jobs[0].error).toMatch(/credit balance is too low/);
+    expect(jobs[1]).toMatchObject({ model_id: "gemini-omni-1-2-flash", provider: "pika", status: "succeeded", attempt_number: 2 });
+    // No Higgsfield model was sent to Pika.
+    expect((await db.q("SELECT 1 FROM render_jobs WHERE provider = 'pika' AND model_id <> 'gemini-omni-1-2-flash'")).length).toBe(0);
     const fv = (await latestFinalVideo(projectId))!;
     expect(fv.technical_check_status).toBe("passed");
     const pr = await probe(await localPath(fv.file_path!));
@@ -376,11 +357,11 @@ describe("Supabase URL", () => {
 });
 
 describe("Model registry", () => {
-  it("holds the three Higgsfield models, each with a Pika backup, plus Gemini Omni on Pika", async () => {
+  it("holds the three Higgsfield models (Higgsfield only, no backup) plus Gemini Omni on Pika", async () => {
     const { getRegistry } = await import("@/lib/server/repo");
     const models = await getRegistry();
     expect(models.map((m) => m.model_id).sort()).toEqual(["gemini-omni-1-2-flash", "kling-4-0", "seedance-2-5", "wan-3-0-prime"]);
-    for (const m of models.filter((x) => x.provider === "higgsfield")) expect((m.request_config as { backup?: { provider: string } }).backup?.provider, m.model_id).toBe("pika");
+    for (const m of models.filter((x) => x.provider === "higgsfield")) expect((m.request_config as { backup?: unknown }).backup, m.model_id).toBeUndefined();
     const omni = models.find((m) => m.model_id === "gemini-omni-1-2-flash")!;
     expect(omni).toMatchObject({ provider: "pika", enabled: true, status: "usable", start_image_support: true, aspect_ratios: ["9:16"] });
     expect(Number(omni.max_duration)).toBe(15);

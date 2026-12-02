@@ -11,7 +11,6 @@ import { normalizeScenes, runtimeOf, validateStoryboard } from "../../core/story
 import { sceneRouterTags } from "../../core/vocab";
 import { getAi, type AssetSummary, type IdeaContext, type RouterSceneInput } from "../ai";
 import { config } from "../config";
-import { getAdapter } from "../providers";
 import { inProjectScope } from "../usage";
 import type { VoiceMode } from "../../core/text-plan";
 import { effectiveVoiceMode } from "../voice/settings";
@@ -19,6 +18,7 @@ import { audit } from "../audit";
 import { json, maybe, newId, one, q, tx, UserError } from "../db";
 import { assetEligibility, factSourcesFor, getAssets, getBusiness, getLibraryStatus, getPins, getRegistry, registryMeta, type Asset } from "../repo";
 import { businessContext, eligibleAssetSummaries } from "./context";
+import { availableModels } from "./render";
 
 export interface Project {
   id: string;
@@ -406,8 +406,8 @@ const UNSAFE_MODEL_PROMPT = /\b(show|render|display|write|add|spell)\b[^.]{0,30}
  * model is flagged and goes to a person; it is never turned into a still photo.
  */
 async function routeScenes(brief: Brief, scenes: (SceneDraft & { detail_text?: string | null })[], assets: Asset[], previous: SceneRow[] | null): Promise<RoutedScene[]> {
-  // Only models whose provider (or backup provider) has an API key can be picked.
-  const registry = (await getRegistry()).filter((m) => getAdapter().ready?.(m) ?? true);
+  // Only models whose provider has an API key and still has credits can be picked.
+  const registry = await availableModels();
   const usable = usableModels(registry);
   const pins = await getPins();
   const assetMap = new Map(assets.map((a) => [a.id, a]));

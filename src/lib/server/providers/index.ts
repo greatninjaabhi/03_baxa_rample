@@ -1,6 +1,6 @@
 // Provider adapter (PRD Section 4): one interface (submit, poll, cancel, cost)
-// wraps the Higgsfield API (Kling 4.0, Seedance 2.5, Wan 3.0 Prime) and the Pika API (Gemini Omni,
-// and the same three models as a backup when Higgsfield is out of credits).
+// wraps the Higgsfield API (Kling 4.0, Seedance 2.5, Wan 3.0 Prime) and the Pika API (Gemini Omni only).
+// Each model runs only on its own provider: there is no backup provider.
 // Calls are direct REST from the server; Claude never sees these.
 import { billedDuration, type RegistryModel } from "../../core/router-rules";
 
@@ -12,8 +12,6 @@ export interface SubmitInput {
   sceneDurationS: number;
   aspectRatio: string;
   idempotencyKey: string;
-  /** Providers known to be out of credits right now: go straight to the model's backup when it has one. */
-  avoidProviders?: string[];
 }
 
 /** A provider error that means the account has no credits left (not a problem with this one clip). */
@@ -27,17 +25,15 @@ export type PollResult =
   | { status: "failed"; error: string };
 
 export interface ProviderAdapter {
-  /** Submits to the model's own provider, or to its backup when the provider refuses (for example, out of credits). */
+  /** Submits to the model's own provider. */
   submit(input: SubmitInput): Promise<{ requestId: string; provider?: string; note?: string }>;
-  /** `provider` is the one the job was actually sent to (the backup after a switch). */
+  /** `provider` is the one the job was sent to. */
   poll(model: RegistryModel, requestId: string, provider?: string): Promise<PollResult>;
   /** Returns true when the provider accepted the cancel. */
   cancel(model: RegistryModel, requestId: string, jobStatus: string, provider?: string): Promise<boolean>;
-  cost(model: RegistryModel, sceneDurationS: number, provider?: string): number;
-  /** False when no API key is set for the model's provider or its backup, so routing skips it. */
+  cost(model: RegistryModel, sceneDurationS: number): number;
+  /** False when no API key is set for the model's provider, so routing skips it. */
   ready?(model: RegistryModel): boolean;
-  /** The other provider that can run this model, when it has a key. */
-  backupProvider?(model: RegistryModel): string | null;
 }
 
 // ---------- HTTP adapter driven by each model's request_config ----------
@@ -46,26 +42,19 @@ interface CallConfig {
   poll: { method: string; path: string; status_path: string; output_path: string; credits_path?: string; success: string[]; failure: string[] };
   cancel: { method: string; path: string; only_when?: string[] } | null;
 }
-interface RequestConfig extends CallConfig {
-  /** The same model on another provider, used when the main provider refuses a submit. */
-  backup?: CallConfig & { provider: string; cost_per_second: number };
-}
+type RequestConfig = CallConfig;
 
 const KEY_ENV: Record<string, string> = { higgsfield: "HIGGSFIELD_API_KEY", pika: "PIKA_API_KEY" };
 export const hasKey = (provider: string) => Boolean(process.env[KEY_ENV[provider] ?? ""]?.trim());
 
-/** The request config for the provider a job is (or would be) sent to. */
+/** The request config for the provider a job was sent to (only the model's own provider). */
 function configFor(model: RegistryModel, provider = model.provider): CallConfig | null {
-  const rc = model.request_config as unknown as RequestConfig;
-  if (provider === model.provider) return rc;
-  return rc.backup?.provider === provider ? rc.backup : null;
+  return provider === model.provider ? (model.request_config as unknown as RequestConfig) : null;
 }
 
-const cost = (model: RegistryModel, d: number, provider = model.provider) => {
+const cost = (model: RegistryModel, d: number) => {
   const b = billedDuration(model, d);
-  const rc = model.request_config as unknown as RequestConfig;
-  const perSecond = provider !== model.provider && rc.backup?.provider === provider ? rc.backup.cost_per_second : model.cost_per_second;
-  return b === null ? 0 : Math.round(b * Number(perSecond) * 10000) / 10000;
+  return b === null ? 0 : Math.round(b * Number(model.cost_per_second) * 10000) / 10000;
 };
 
 function providerEnv(provider: string) {
@@ -127,8 +116,7 @@ async function submitTo(provider: string, rc: CallConfig, input: SubmitInput): P
   if (duration === null) throw new Error(`${input.model.model_id} cannot cover ${input.sceneDurationS}s`);
   const vars = { prompt: input.prompt, start_image_url: input.startImageUrl, duration, aspect_ratio: input.aspectRatio };
   const r = await call(provider, rc.submit.method, String(fillTemplate(rc.submit.path, vars)), fillTemplate(rc.submit.body, vars), {
-    // A refused submit can replay on its key, so each provider gets its own.
-    "Idempotency-Key": provider === input.model.provider ? input.idempotencyKey : `${input.idempotencyKey}:${provider}`,
+    "Idempotency-Key": input.idempotencyKey,
   });
   const detail = JSON.stringify(r.json).slice(0, 300);
   if (!r.ok) throw new SubmitRefused(`${provider} submit failed (${r.status}): ${detail}`);
@@ -142,20 +130,7 @@ async function submitTo(provider: string, rc: CallConfig, input: SubmitInput): P
 
 export const httpAdapter: ProviderAdapter = {
   async submit(input) {
-    const rc = input.model.request_config as unknown as RequestConfig;
-    // The main provider just ran out of credits: do not spend a submit (and an attempt) finding that out again.
-    if (input.avoidProviders?.includes(input.model.provider) && rc.backup && hasKey(rc.backup.provider)) {
-      const requestId = await submitTo(rc.backup.provider, rc.backup, input);
-      return { requestId, provider: rc.backup.provider, note: `${input.model.provider} is out of credits; sent to ${rc.backup.provider}` };
-    }
-    try {
-      return { requestId: await submitTo(input.model.provider, rc, input), provider: input.model.provider };
-    } catch (e) {
-      // Higgsfield out of credits (or otherwise refusing): send the same model to its backup provider.
-      if (!(e instanceof SubmitRefused) || !rc.backup || !hasKey(rc.backup.provider)) throw e;
-      const requestId = await submitTo(rc.backup.provider, rc.backup, input);
-      return { requestId, provider: rc.backup.provider, note: `${input.model.provider} refused (${e.message.slice(0, 200)}); sent to ${rc.backup.provider}` };
-    }
+    return { requestId: await submitTo(input.model.provider, input.model.request_config as unknown as RequestConfig, input), provider: input.model.provider };
   },
   async poll(model, requestId, provider) {
     const rc = configFor(model, provider);
@@ -185,13 +160,8 @@ export const httpAdapter: ProviderAdapter = {
     return r.ok;
   },
   cost,
-  backupProvider(model) {
-    const rc = model.request_config as unknown as RequestConfig;
-    return rc.backup && hasKey(rc.backup.provider) ? rc.backup.provider : null;
-  },
   ready(model) {
-    const rc = model.request_config as unknown as RequestConfig;
-    return hasKey(model.provider) || Boolean(rc.backup && hasKey(rc.backup.provider));
+    return hasKey(model.provider);
   },
 };
 

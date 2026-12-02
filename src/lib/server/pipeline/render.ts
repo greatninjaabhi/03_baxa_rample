@@ -2,7 +2,7 @@
 // There is no spend gate or credit cap: every queued scene job is submitted.
 // Spend is still recorded in the monthly ledger for reporting.
 import { nextAutomaticAttempt } from "../../core/pipeline-rules";
-import type { RegistryModel } from "../../core/router-rules";
+import { billedDuration, type RegistryModel } from "../../core/router-rules";
 import { audit } from "../audit";
 import { newId, one, q, json } from "../db";
 import { getAdapter, isOutOfCredits } from "../providers";
@@ -107,7 +107,9 @@ export async function rerenderForQa(sceneId: string, reason: string): Promise<"q
   }
   const { LIMITS } = await import("../../core/vocab");
   const tried = new Set(attempts.map((a) => a.model_id));
-  const candidates = [...scene.fallback_model_ids, ...(await getRegistry()).filter((m) => m.enabled && m.status !== "not_usable" && (getAdapter().ready?.(m) ?? true)).map((m) => m.model_id)];
+  const available = await availableModels();
+  const ok = new Set(available.map((m) => m.model_id));
+  const candidates = [...scene.fallback_model_ids.filter((id) => ok.has(id)), ...available.filter((m) => billedDuration(m, Number(scene.duration_s)) !== null).map((m) => m.model_id)];
   const nextModel = candidates.find((m) => !tried.has(m));
   if (attempts.length >= LIMITS.maxRenderAttemptsPerScene || !nextModel) {
     await markSceneForReview(scene, v, `failed the visual check and has no attempts left (${reason})`.slice(0, 120));
@@ -130,7 +132,7 @@ async function afterProviderFailure(job: RenderJob) {
   const scene = await one<SceneRow>("SELECT * FROM scenes WHERE id = $1", [job.scene_id]);
   const v = await one<Version>("SELECT * FROM storyboard_versions WHERE id = $1", [job.storyboard_version_id]);
   const attempts = await q<RenderJob>("SELECT * FROM render_jobs WHERE scene_id = $1 ORDER BY attempt_number", [scene.id]);
-  const next = nextAutomaticAttempt(scene, attempts);
+  const next = nextAutomaticAttempt({ ...scene, fallback_model_ids: await liveFallbacks(scene) }, attempts);
   if (next && "model_id" in next) {
     // FR-27: a provider failure moves the scene straight to the fallback model.
     await q("UPDATE scenes SET model_id = $2 WHERE id = $1", [scene.id, next.model_id]);
@@ -181,17 +183,14 @@ export async function processQueuedJobs(now = new Date()): Promise<number> {
         sceneDurationS: Number(scene.duration_s),
         aspectRatio: "9:16",
         idempotencyKey: job.idempotency_key,
-        avoidProviders: await providersOutOfCredits(),
       });
-      // The job may have gone to the model's backup provider (Pika when Higgsfield is out of credits).
       const provider = sent.provider ?? job.provider;
-      const estimate = provider === job.provider ? Number(job.estimated_credits) : getAdapter().cost(model, Number(scene.duration_s), provider);
+      const estimate = Number(job.estimated_credits);
       await q("UPDATE render_jobs SET status = 'submitted', provider = $4, estimated_credits = $5, provider_request_id = $2, input = input || $3::jsonb WHERE id = $1", [
         job.id, sent.requestId, json({ start_image_link: link.token, ...(sent.note ? { provider_note: sent.note } : {}) }), provider, estimate,
       ]);
       await q("UPDATE scenes SET render_status = 'rendering' WHERE id = $1", [scene.id]);
       await addSpend(p.business_id, estimate, now);
-      if (provider !== job.provider) await audit("render-service", "render.provider_switched", "render_job", job.id, { model: model.model_id, from: job.provider, to: provider, reason: sent.note ?? null });
       await audit(job.initiated_by, "render.submitted", "render_job", job.id, { model: model.model_id, provider, attempt: job.attempt_number, estimated_credits: estimate });
       n++;
     } catch (e) {
@@ -225,28 +224,28 @@ export async function providersOutOfCredits(): Promise<string[]> {
   const rows = await q<{ provider: string; error: string }>(
     "SELECT DISTINCT provider, error FROM render_jobs WHERE status = 'failed' AND finished_at > now() - interval '30 minutes' AND error IS NOT NULL",
   );
-  const retried = await q<{ provider: string }>(
-    "SELECT DISTINCT detail->>'from' AS provider FROM audit_events WHERE action = 'render.out_of_credits_retry' AND created_at > now() - interval '30 minutes'",
-  );
-  return [...new Set([...rows.filter((r) => isOutOfCredits(r.error)).map((r) => r.provider), ...retried.map((r) => r.provider)])].filter(Boolean);
+  return [...new Set(rows.filter((r) => isOutOfCredits(r.error)).map((r) => r.provider))];
 }
 
 /**
- * The provider ran out of credits after accepting the job. That says nothing about the clip, so the
- * same job goes back in the queue for the model's backup provider instead of using up a fallback attempt.
+ * Models that can render right now: enabled, with an API key, and not on a provider that just
+ * said it is out of credits (trying another model there would fail the same way).
  */
-async function retryOnBackup(job: RenderJob, model: RegistryModel | undefined, error: string): Promise<boolean> {
-  if (!model || !isOutOfCredits(error) || job.provider !== model.provider || !getAdapter().backupProvider?.(model)) return false;
-  if ((job.error ?? "").includes("retrying on backup")) return false; // once per job: never a loop
-  const back = await q(
-    "UPDATE render_jobs SET status = 'queued', submitted_at = NULL, provider_request_id = NULL, error = $2, finished_at = NULL WHERE id = $1 AND status = 'submitted' RETURNING id",
-    [job.id, `${job.provider} out of credits; retrying on backup`],
-  );
-  if (!back.length) return false;
-  await revokePublicLink(String(job.input.start_image_link ?? "") || null);
-  await q("UPDATE scenes SET render_status = 'queued' WHERE id = $1", [job.scene_id]);
-  await audit("render-service", "render.out_of_credits_retry", "render_job", job.id, { model: job.model_id, from: job.provider, error: error.slice(0, 200) });
-  return true;
+export async function availableModels(): Promise<RegistryModel[]> {
+  const broke = new Set(await providersOutOfCredits());
+  return (await getRegistry()).filter((m) => m.enabled && m.status !== "not_usable" && (getAdapter().ready?.(m) ?? true) && !broke.has(m.provider));
+}
+
+/**
+ * A scene's fallback list without models on a provider that is out of credits. When that leaves
+ * nothing, any other available model that can cover the scene (for example Gemini Omni on Pika).
+ */
+async function liveFallbacks(scene: SceneRow): Promise<string[]> {
+  const available = await availableModels();
+  const ok = new Set(available.map((m) => m.model_id));
+  const kept = scene.fallback_model_ids.filter((id) => ok.has(id));
+  if (kept.length || !scene.fallback_model_ids.length) return kept;
+  return available.filter((m) => billedDuration(m, Number(scene.duration_s)) !== null).map((m) => m.model_id);
 }
 
 export async function pollSubmittedJobs(now = new Date()): Promise<number> {
@@ -279,10 +278,6 @@ async function pollOne(job: RenderJob, registry: RegistryModel[], now: Date): Pr
     return false;
   }
   if (result.status === "failed") {
-    if (await retryOnBackup(job, model, result.error)) {
-      await addSpend(p.business_id, -Number(job.estimated_credits), now);
-      return true;
-    }
     if (!(await failJob(job, "provider", result.error))) return false;
     await revokePublicLink(String(job.input.start_image_link ?? "") || null);
     await addSpend(p.business_id, -Number(job.estimated_credits), now); // failed provider jobs are not charged

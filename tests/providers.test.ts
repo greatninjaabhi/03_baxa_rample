@@ -36,7 +36,7 @@ afterEach(() => {
   delete process.env.PIKA_API_KEY;
 });
 
-describe("Higgsfield first, Pika when Higgsfield is out of credits", () => {
+describe("Higgsfield models run only on Higgsfield", () => {
   it("uses Higgsfield while it accepts jobs", async () => {
     Object.assign(process.env, { HIGGSFIELD_API_KEY: "id:secret", PIKA_API_KEY: "pk" });
     const sent = stubFetch(() => ({ status: 200, body: { status: "queued", request_id: "hf_1" } }));
@@ -46,50 +46,27 @@ describe("Higgsfield first, Pika when Higgsfield is out of credits", () => {
     expect(sent[0].url).toBe("https://api.higgsfield.ai/kling-video/v4.0/image-to-video");
   });
 
-  it("sends the same model to Pika when Higgsfield answers 403 (insufficient balance)", async () => {
+  it("never sends a Higgsfield model to Pika, even when Higgsfield is out of credits", async () => {
     Object.assign(process.env, { HIGGSFIELD_API_KEY: "id:secret", PIKA_API_KEY: "pk" });
-    const sent = stubFetch((s) => (s.url.includes("higgsfield") ? { status: 403, body: { detail: "Insufficient balance" } } : { status: 200, body: { id: "media_1", status: "queued" } }));
-    for (const [id, field] of [["kling-4-0", "image_url"], ["seedance-2-5", "image_url"], ["wan-3-0-prime", "first_frame_url"]] as const) {
-      sent.length = 0;
-      const r = await httpAdapter.submit(input(byId(id)));
-      expect(r.provider, id).toBe("pika");
-      expect(r.requestId).toBe("media_1");
-      expect(r.note).toContain("403");
-      const pika = sent[1];
-      expect(pika.url.startsWith("https://api.dev.pika.art/v1/media/")).toBe(true);
-      expect(pika.headers.Authorization).toBe("Bearer pk");
-      expect(pika.headers["Idempotency-Key"]).toBe("scene:attempt:1:pika");
-      expect(pika.body).toMatchObject({ [field]: "https://media.example/x.jpg", prompt: "Slow push in", duration: 5, resolution: "1080p" });
+    for (const id of ["kling-4-0", "seedance-2-5", "wan-3-0-prime"]) {
+      const sent = stubFetch(() => ({ status: 403, body: { detail: "not_enough_credits" } }));
+      await expect(httpAdapter.submit(input(byId(id)))).rejects.toThrow(/higgsfield submit failed \(403\)/);
+      expect(sent.every((x) => x.url.includes("higgsfield")), id).toBe(true);
+      expect((byId(id).request_config as Record<string, unknown>).backup).toBeUndefined();
+      vi.unstubAllGlobals();
     }
   });
 
-  it("goes straight to Pika when no Higgsfield key is set, and fails clearly when neither is", async () => {
+  it("is not routable without a Higgsfield key, even with a Pika key", async () => {
     process.env.PIKA_API_KEY = "pk";
-    const sent = stubFetch(() => ({ status: 200, body: { id: "media_2", status: "queued" } }));
-    expect(await httpAdapter.submit(input(byId("seedance-2-5")))).toMatchObject({ provider: "pika", requestId: "media_2" });
-    expect(sent).toHaveLength(1);
-    delete process.env.PIKA_API_KEY;
-    await expect(httpAdapter.submit(input(byId("seedance-2-5")))).rejects.toThrow("HIGGSFIELD_API_KEY is not set");
     expect(httpAdapter.ready!(byId("seedance-2-5"))).toBe(false);
+    await expect(httpAdapter.submit(input(byId("seedance-2-5")))).rejects.toThrow("HIGGSFIELD_API_KEY is not set");
   });
 
-  it("does not try Pika when Pika is also out of balance, and reports Higgsfield's refusal", async () => {
-    Object.assign(process.env, { HIGGSFIELD_API_KEY: "id:secret", PIKA_API_KEY: "pk" });
-    stubFetch((s) => (s.url.includes("higgsfield") ? { status: 403, body: { detail: "Insufficient balance" } } : { status: 403, body: { id: "media_3", status: "failed", error: { code: "insufficient_balance" } } }));
-    await expect(httpAdapter.submit(input(byId("kling-4-0")))).rejects.toThrow(/pika submit failed \(403\).*insufficient_balance/);
-  });
-
-  it("polls and prices the job on the provider it was sent to", async () => {
+  it("does not poll a Higgsfield model on Pika", async () => {
     process.env.PIKA_API_KEY = "pk";
-    const sent = stubFetch(() => ({ status: 200, body: { id: "media_1", status: "completed", output: { video: { url: "https://api.dev.pika.art/v1/files/v.mp4" } } } }));
-    const r = await httpAdapter.poll(byId("kling-4-0"), "media_1", "pika");
-    expect(r).toEqual({ status: "succeeded", output: { url: "https://api.dev.pika.art/v1/files/v.mp4" }, credits: undefined });
-    expect(sent[0].url).toBe("https://api.dev.pika.art/v1/media/jobs/media_1");
-    expect(await httpAdapter.cancel(byId("kling-4-0"), "media_1", "submitted", "pika")).toBe(false);
-    expect(httpAdapter.cost(byId("kling-4-0"), 5, "pika")).toBeCloseTo(1.175);
+    expect(await httpAdapter.poll(byId("kling-4-0"), "media_1", "pika")).toMatchObject({ status: "failed" });
     expect(httpAdapter.cost(byId("kling-4-0"), 5)).toBeCloseTo(5 * 0.1257);
-    stubFetch(() => ({ status: 200, body: { id: "media_1", status: "failed", error: { code: "content_moderation" } } }));
-    expect(await httpAdapter.poll(byId("kling-4-0"), "media_1", "pika")).toMatchObject({ status: "failed", error: expect.stringContaining("content_moderation") });
   });
 });
 
@@ -116,20 +93,4 @@ describe("out of credits", () => {
     for (const e of ["provider status failed", "fake provider failure", "poll 404", null]) expect(isOutOfCredits(e)).toBe(false);
   });
 
-  it("goes straight to Pika when Higgsfield just ran out, without trying Higgsfield again", async () => {
-    Object.assign(process.env, { HIGGSFIELD_API_KEY: "id:secret", PIKA_API_KEY: "pk" });
-    const sent = stubFetch(() => ({ status: 200, body: { id: "media_2", status: "queued" } }));
-    const r = await httpAdapter.submit({ ...input(byId("kling-4-0")), avoidProviders: ["higgsfield"] });
-    expect(r.provider).toBe("pika");
-    expect(sent).toHaveLength(1);
-    expect(sent[0].url).toContain("pika.art");
-  });
-
-  it("still uses Higgsfield for a model with no backup on a key-less Pika", async () => {
-    Object.assign(process.env, { HIGGSFIELD_API_KEY: "id:secret" });
-    const sent = stubFetch(() => ({ status: 200, body: { status: "queued", request_id: "hf_9" } }));
-    const r = await httpAdapter.submit({ ...input(byId("kling-4-0")), avoidProviders: ["higgsfield"] });
-    expect(r.provider).toBe("higgsfield");
-    expect(sent[0].url).toContain("higgsfield");
-  });
 });
