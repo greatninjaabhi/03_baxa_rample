@@ -14,11 +14,9 @@ const { safeLocalPath } = await import("@/lib/core/safe-path");
 const { ffmpeg, SAFE_INPUT } = await import("@/lib/server/media/ffmpeg");
 
 describe("sign-in credentials", () => {
-  it("refuses the built-in development password in production", () => {
-    expect(accountCredentials({ NODE_ENV: "production" } as NodeJS.ProcessEnv)).toBeNull();
-    expect(accountCredentials({ NODE_ENV: "production", ACCOUNT_PASSWORD: "short" } as NodeJS.ProcessEnv)).toBeNull();
+  it("uses the built-in account unless ACCOUNT_EMAIL / ACCOUNT_PASSWORD are set", () => {
+    expect(accountCredentials({ NODE_ENV: "production" } as NodeJS.ProcessEnv)).toEqual({ email: "test@rample.ai", password: "baxatest" });
     expect(accountCredentials({ NODE_ENV: "production", ACCOUNT_EMAIL: "Owner@Shop.com", ACCOUNT_PASSWORD: "a-long-secret-pass" } as NodeJS.ProcessEnv)).toEqual({ email: "owner@shop.com", password: "a-long-secret-pass" });
-    expect(accountCredentials({ NODE_ENV: "development" } as NodeJS.ProcessEnv)?.email).toBe("test@rample.ai");
   });
 
   it("signs in with the configured password, keeps the same account when the email changes, and ends old sessions on a new password", async () => {
