@@ -88,7 +88,7 @@ npm run dev                     <span class="c"># http://localhost:3000</span></
   </ol>
 
   <h2>Checks you can run</h2>
-<pre><code>npm test             <span class="c"># 208 Vitest cases; fake video provider, no credits spent</span>
+<pre><code>npm test             <span class="c"># 187 Vitest cases; fake video provider, no credits spent</span>
 npm run typecheck    <span class="c"># tsc --noEmit</span>
 npm run build        <span class="c"># production Next.js build</span></code></pre>
   <hr class="end">
@@ -513,7 +513,7 @@ tests/, scripts/     <span class="c"># Vitest suite; worker, migrate and live te
   <p class="lead">The test suite is your safety net for the port. Run it in the source first to see it green, then port it with the code and keep it green in the host.</p>
 
   <h2>Automated tests (<code>npm test</code>)</h2>
-  <p>208 Vitest cases in 16 files. They run against an in-memory PGlite database (<code>PGLITE_DIR=memory://</code>) with the fake provider in <code>tests/support/fake-provider.ts</code>, so they spend nothing. Highlights:</p>
+  <p>187 Vitest cases in 16 files. They run against an in-memory PGlite database (<code>PGLITE_DIR=memory://</code>) with the fake provider in <code>tests/support/fake-provider.ts</code>, so they spend nothing. Highlights:</p>
   <table class="plain">
     <thead><tr><th style="width:32%">File</th><th>Covers</th></tr></thead>
     <tbody>
