@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Contents</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<section class="chapter">
+  <div class="eyebrow">Contents</div>
+  <h1 class="title">What's inside</h1>
+  <p class="lead">This file holds two separate documents. Read Part A to decide what the product is. Read Part B to build it into rample.ai. Each part has its own page numbers and stands on its own.</p>
+
+  <div class="toc">
+    <div class="part"><span class="tag">PART A</span>Product Requirements Document</div>
+    <div class="row"><span class="num">A1</span><span>Overview and problem</span></div>
+    <div class="row"><span class="num">A2</span><span>Goals, non-goals and success criteria</span></div>
+    <div class="row"><span class="num">A3</span><span>Users and modes</span></div>
+    <div class="row"><span class="num">A4</span><span>Functional requirements</span></div>
+    <div class="row"><span class="num">A5</span><span>User experience and flows</span></div>
+    <div class="row"><span class="num">A6</span><span>Product rules (the guarantees)</span></div>
+    <div class="row"><span class="num">A7</span><span>Non-functional requirements: security, cost, performance</span></div>
+    <div class="row"><span class="num">A8</span><span>Roadmap: ideas not built yet</span></div>
+    <div class="row"><span class="num">A9</span><span>Open questions for the owner</span></div>
+    <div class="row"><span class="num">A10</span><span>Glossary</span></div>
+
+    <div class="part"><span class="tag">PART B</span>Integration Guide</div>
+    <div class="row"><span class="num">B1</span><span>Before you start</span></div>
+    <div class="row"><span class="num">B2</span><span>Run the source locally</span></div>
+    <div class="row"><span class="num">B3</span><span>How the code is organized</span></div>
+    <div class="row"><span class="num">B4</span><span>The pipeline and background jobs</span></div>
+    <div class="row"><span class="num">B5</span><span>Choose an integration approach</span></div>
+    <div class="row"><span class="num">B6</span><span>Integration seams: the adapters you write</span></div>
+    <div class="row"><span class="num">B7</span><span>Data model</span></div>
+    <div class="row"><span class="num">B8</span><span>Screen mapping</span></div>
+    <div class="row"><span class="num">B9</span><span>Port plan: phases and acceptance checks</span></div>
+    <div class="row"><span class="num">B10</span><span>Configuration and launch checklist</span></div>
+    <div class="row"><span class="num">B11</span><span>Testing</span></div>
+    <div class="row"><span class="num">B12</span><span>Troubleshooting</span></div>
+    <div class="row"><span class="num">B13</span><span>Where to look in the source</span></div>
+  </div>
+</section>
+
+<section class="chapter">
+  <div class="eyebrow">About this document</div>
+  <h1 class="title">How to use it</h1>
+
+  <table>
+    <thead><tr><th style="width:24%">Part</th><th style="width:38%">Written for</th><th>Use it to</th></tr></thead>
+    <tbody>
+      <tr><td>A. Product Requirements</td><td>The Rample.ai owner, product leads, anyone deciding scope or price</td><td>Agree what the video feature does, the rules it keeps, and answer the open questions in A9</td></tr>
+      <tr><td>B. Integration Guide</td><td>A developer comfortable with TypeScript, Node, SQL, git and environment variables, who has not seen this codebase</td><td>Run the source, understand its structure, and port it into the rample.ai codebase phase by phase</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Terms used in both parts</h2>
+  <ul>
+    <li><strong>Source:</strong> this repository, <code>03_baxa_rample</code> (Rample Video Studio v4), live at 03-baxa-rample.vercel.app. File paths are relative to its root.</li>
+    <li><strong>Host:</strong> the rample.ai product and codebase that the video feature moves into. Its Marketing area already has Posts, Create and Library.</li>
+    <li><strong>Engine:</strong> the server code that turns photos and facts into a posted video (everything under <code>src/lib/</code>).</li>
+    <li><strong>Owner:</strong> a business owner using Rample. <strong>Staff:</strong> the Rample team.</li>
+  </ul>
+
+  <h2>What changed in version 2</h2>
+  <p>Version 1 was one combined document addressed to an AI coding assistant. Version 2 was checked line by line against the source code and reorganized:</p>
+  <ul>
+    <li>The PRD (Part A) and the Integration Guide (Part B) are now separate parts. Part A describes behaviour in product terms; file paths live in Part B.</li>
+    <li>Part B is written for a developer and adds what v1 left out: running the source locally, a tour of the code, how background jobs are triggered in production (in-process loop, worker, Vercel and GitHub cron, and the Supabase <code>pg_cron</code> kick), a launch checklist and a troubleshooting table.</li>
+    <li>Corrections to match the code: the storyboard runtime has a hard range of 6 to 30 seconds with a 10 to 15 second target (v1 gave only the target); the visual check runs on every automatic video and on manual videos only as a warning, per a business setting; the full list of pre-post checks, skip reasons, retry timings and rate limits now matches the code; the test suite has 208 cases.</li>
+  </ul>
+  <hr class="end">
+</section>
+
+</body>
+</html>

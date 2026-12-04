@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cover</title>
+<style>
+  @page { size: Letter; margin: 0; }
+  html, body { margin: 0; width: 8.5in; height: 11in; }
+  body {
+    font-family: "Inter", sans-serif; color: #fff; background: #161b2e; position: relative; overflow: hidden;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .glow1 { position: absolute; width: 520px; height: 520px; right: -60px; top: -130px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(242,107,42,0.42) 0%, rgba(242,107,42,0.12) 40%, rgba(22,27,46,0) 70%); }
+  .glow2 { position: absolute; width: 560px; height: 560px; left: -240px; bottom: 40px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(79,125,243,0.30) 0%, rgba(79,125,243,0.08) 45%, rgba(22,27,46,0) 70%); }
+  .wrap { position: absolute; left: 67px; right: 243px; top: 0; bottom: 0; }
+  .logo { position: absolute; top: 66px; display: flex; align-items: flex-end; gap: 9px; font-family: "Inter Display", sans-serif; font-weight: 700; font-size: 19px; }
+  .bars { display: flex; align-items: flex-end; gap: 3px; height: 26px; }
+  .bars i { display: block; width: 7px; border-radius: 3px; background: #f26b2a; }
+  .main { position: absolute; top: 290px; left: 0; right: 0; }
+  .eyebrow { color: #f26b2a; font-weight: 700; font-size: 11.5px; letter-spacing: 0.2em; text-transform: uppercase; margin-bottom: 14px; }
+  h1 { font-family: "Inter Display", sans-serif; font-size: 48px; line-height: 1.05; letter-spacing: -0.025em; margin: 0 0 18px; font-weight: 700; }
+  .sub { font-size: 16px; line-height: 1.5; color: #c9cfdf; max-width: 440px; margin: 0 0 26px; }
+  .parts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
+  .part { border: 1px solid #333c5c; background: rgba(31,38,64,0.85); border-radius: 10px; padding: 13px 14px; }
+  .part .k { display: inline-block; background: #f26b2a; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; padding: 2px 7px; border-radius: 4px; margin-bottom: 8px; }
+  .part b { display: block; font-family: "Inter Display", sans-serif; font-size: 16px; margin-bottom: 4px; }
+  .part span { font-size: 11px; color: #aeb6cc; line-height: 1.45; display: block; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .stat { border: 1px solid #333c5c; background: rgba(31,38,64,0.85); border-radius: 10px; padding: 11px 11px 12px; }
+  .stat b { display: block; font-family: "Inter Display", sans-serif; font-size: 25px; line-height: 1.1; margin-bottom: 5px; }
+  .stat span { font-size: 9.5px; color: #aeb6cc; line-height: 1.4; display: block; }
+  .foot { position: absolute; left: 0; right: 0; top: 768px; border-top: 1px solid #39425f; padding-top: 14px; display: flex; justify-content: space-between; font-size: 11px; }
+  .foot b { display: block; font-size: 11.5px; }
+  .foot span { color: #aeb6cc; }
+  .foot .r { text-align: right; }
+</style>
+</head>
+<body>
+  <div class="glow1"></div><div class="glow2"></div>
+  <div class="wrap">
+    <div class="logo"><div class="bars"><i style="height:14px"></i><i style="height:20px"></i><i style="height:26px"></i></div>Rample.ai</div>
+    <div class="main">
+      <div class="eyebrow">Version 2 &middot; PRD and Integration Guide</div>
+      <h1>Rample Video Studio</h1>
+      <p class="sub">The AI video pipeline for the Rample.ai Marketing tab: from a business's own photos to a posted Instagram Reel, made by hand or every week on autopilot.</p>
+      <div class="parts">
+        <div class="part"><div class="k">PART A</div><b>Product Requirements</b><span>What the product does, for whom, and the rules it must keep. For the owner and product decisions.</span></div>
+        <div class="part"><div class="k">PART B</div><b>Integration Guide</b><span>How to run the source and move it into the rample.ai codebase. For the developer doing the work.</span></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>4</b><span>top AI video models, picked per scene</span></div>
+        <div class="stat"><b>10&ndash;15s</b><span>vertical 1080&times;1920 videos with voice and music</span></div>
+        <div class="stat"><b>0</b><span>invented prices or facts: every claim is checked</span></div>
+        <div class="stat"><b>208</b><span>automated tests that travel with the engine</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <div><b>Prepared by BAXA Consulting</b><span>for Rample.ai &middot; Fall 2026</span></div>
+      <div class="r"><b>December 2026</b><span>Source: 03_baxa_rample &middot; live at 03-baxa-rample.vercel.app</span></div>
+    </div>
+  </div>
+</body>
+</html>
