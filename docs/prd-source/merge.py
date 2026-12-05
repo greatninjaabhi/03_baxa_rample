@@ -9,9 +9,9 @@ out, parts = sys.argv[1], sys.argv[2:]
 writer = PdfWriter()
 labels = {
     "0-cover.pdf": "Cover",
-    "1-front.pdf": "Contents and how to use this document",
+    "1-front.pdf": "Start here and contents",
     "A-0-divider.pdf": "Part A: Product Requirements Document",
-    "B-0-divider.pdf": "Part B: Integration Guide",
+    "B-0-divider.pdf": "Part B: Integration Spec for Claude Code",
 }
 for part in parts:
     start = len(writer.pages)
@@ -21,9 +21,9 @@ for part in parts:
     if name in labels:
         writer.add_outline_item(labels[name], start)
 writer.add_metadata({
-    "/Title": "Rample Video Studio: PRD and Integration Guide (v2)",
+    "/Title": "Rample Video Studio: PRD and Claude Code Integration Spec (v3)",
     "/Author": "BAXA Consulting",
-    "/Subject": "Part A: Product Requirements Document. Part B: Integration Guide.",
+    "/Subject": "Part A: Product Requirements Document. Part B: Integration Spec for Claude Code.",
 })
 with open(out, "wb") as f:
     writer.write(f)

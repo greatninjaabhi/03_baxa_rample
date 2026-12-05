@@ -10,79 +10,70 @@
 <!-- ============================== A1 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part A &middot; Section A1</div>
-  <h1 class="title">Overview and problem</h1>
+  <h1 class="title">Overview and scope</h1>
 
-  <p class="lead">Local service businesses need a steady stream of short vertical videos for Instagram Reels and similar feeds. Most owners have neither the time nor the skill to film and edit them. Rample Video Studio turns a business's <strong>own photos</strong> into a finished 10 to 15 second vertical video ad, then posts it.</p>
+  <p class="lead">Local service businesses need a steady stream of short vertical videos for Instagram Reels, and most owners have neither the time nor the skill to film and edit them. Rample Video Studio turns a business's <strong>own photos</strong> into a finished 10 to 15 second vertical video ad, then posts it. This release puts it inside the rample.ai <strong>Marketing</strong> section.</p>
 
-  <p>Salons and barbershops are the first market, but nothing in the product is specific to them: any business with photos, services and an address can use it.</p>
-
-  <h2>What the product does</h2>
+  <h2>What the feature does</h2>
   <ul>
-    <li>Writes the plan for each video (goal, scenes, voiceover, on-screen text, caption and hashtags) using <strong>only facts the business has written down</strong>. Prices, addresses, dates and deals are never invented.</li>
-    <li>Animates each scene from one of the business's photos with a top AI video model (Kling 4.0, Seedance 2.5, Wan 3.0 Prime or Gemini Omni 1.2 Flash), choosing the best model for each scene on quality alone.</li>
-    <li>Adds a natural voiceover, music, captions, business details and the logo, and produces a 1080&times;1920 MP4. <strong>Text and logos are added after the AI step, never drawn by a video model</strong>, because video models warp text.</li>
-    <li>Posts the video to Instagram Reels with the AI-generated label, either when the owner taps <strong>Approve &amp; post</strong> or automatically on a weekly schedule.</li>
+    <li>Writes the plan for each video (goal, scenes, voiceover, on-screen text, caption and hashtags) using <strong>only facts the business has given Rample</strong>. Prices, addresses, dates and deals are never invented.</li>
+    <li>Animates each scene from one of the business's Library photos with a top AI video model (Kling 4.0, Seedance 2.5, Wan 3.0 Prime or Gemini Omni 1.2 Flash), choosing the best model per scene on quality alone.</li>
+    <li>Adds a natural voiceover, music, captions, business details and the logo, producing a 1080&times;1920 MP4. <strong>Text and logos are added after the AI step, never drawn by a video model</strong>, because video models warp text.</li>
+    <li>Posts the video to Instagram Reels with the AI-generated label, when the owner taps <strong>Approve &amp; post</strong> or automatically as part of Weekly posts.</li>
   </ul>
 
-  <h2>Two ways to use it</h2>
+  <h2>Scope: the Marketing section only</h2>
+  <p>In rample.ai, Marketing is the left-sidebar item labelled <strong>Posts</strong> (<code>/dashboard/marketing</code>). Its page has three tabs: <strong>Posts</strong>, <strong>Messages</strong> and <strong>Library</strong>. The video feature lives in this section and nowhere else.</p>
   <table>
-    <thead><tr><th style="width:20%">Mode</th><th style="width:22%">Where in Rample</th><th>What happens</th></tr></thead>
+    <thead><tr><th style="width:30%">Area of rample.ai</th><th style="width:18%">Change?</th><th>What happens</th></tr></thead>
     <tbody>
-      <tr><td>Manual</td><td>Marketing &gt; Create &gt; Video</td><td>The owner types a one-line idea (or taps a suggested one), chooses how hands-on to be, and gets a video. They can change every scene, word and photo before or after it is made.</td></tr>
-      <tr><td>Automatic (weekly posts)</td><td>Marketing &gt; Posts</td><td>Rample picks an idea each week from the business's services, deals, photos and the holiday calendar, makes the video, and either waits for a one-tap approval or posts it at a set time.</td></tr>
+      <tr><td>Marketing &gt; Posts tab</td><td>Yes</td><td>Gains a Videos section, video settings, and videos inside Weekly posts, Coming up, Needs you, How posts are chosen and Posted (A5).</td></tr>
+      <tr><td>Marketing &gt; Library tab</td><td>Yes</td><td>Photos gain video tags, a "usable for video" badge, consent and rights. Finished videos are saved here as "Made by Rample AI". Any existing AI video generation here is replaced by this pipeline.</td></tr>
+      <tr><td>Marketing &gt; Messages tab</td><td>No</td><td>Untouched (texts, emails, newsletters, automatic messages).</td></tr>
+      <tr><td>Home, Inbox, People, Scheduling, Money, Website, Services &amp; pricing, Analytics, Competitors, Settings, Help</td><td>No</td><td>Untouched. The video feature may <em>read</em> business data these pages own (services, prices, website photos, business profile, connected accounts) but never changes their screens or behaviour.</td></tr>
+      <tr><td>Top bar: search, + New, Ask Rample AI, notification bell, account menu</td><td>No</td><td>Untouched. Video notifications are sent through the host's existing notification service, so they appear in the bell without changing it.</td></tr>
     </tbody>
   </table>
 
   <div class="box">
     <div class="box-title">Product principles</div>
     <ul>
-      <li><strong>Less work, not more software.</strong> One main action per screen; everything else sits under "More options".</li>
-      <li><strong>Quality before cost.</strong> Model choice ignores price (client decision). Cost is measured and shown, not used to cut corners.</li>
-      <li><strong>Present, never invent.</strong> The AI shows what the business already has: its photos, its services, its prices.</li>
+      <li><strong>Less work, not more software.</strong> One main action per screen; everything else under "More options".</li>
+      <li><strong>Quality before cost.</strong> Model choice ignores price. Cost is measured, not used to cut corners.</li>
+      <li><strong>Present, never invent.</strong> The AI shows what the business already has: its photos, services and prices.</li>
       <li><strong>Safe to run unattended.</strong> Every automatic step has a rule that stops it from posting something wrong.</li>
+      <li><strong>Looks native.</strong> Built with rample.ai's own components, colors and wording. Customers never see model names, provider errors or prompts.</li>
     </ul>
   </div>
-
-  <h2>Status today</h2>
-  <p>The full pipeline is built, tested and running in production as a standalone app (Rample Video Studio v4) with a single test account. This document specifies the feature as it should live inside rample.ai, where every Rample business can use it. Part B explains how to move it.</p>
-  <hr class="end">
 </section>
 
 <!-- ============================== A2 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part A &middot; Section A2</div>
-  <h1 class="title">Goals, non-goals and success criteria</h1>
+  <h1 class="title">Goals and success criteria</h1>
 
   <h2>Goals</h2>
   <ol>
-    <li>Every Rample business can make a postable video from its own photos in a few minutes of its own time.</li>
-    <li>A business that turns on weekly posts gets 1 to 3 good videos a week with no further effort, and is asked only when something truly needs it.</li>
+    <li>Every Rample business can make a postable video from its own Library photos in a few minutes of its own time, without leaving Marketing.</li>
+    <li>A business that turns on video in Weekly posts gets 1 to 3 good videos a week with no further effort, and is asked only when something truly needs it.</li>
     <li>No video ever states a fact the business has not given, and no video posts without passing its checks.</li>
     <li>The cost of every video is known to the cent.</li>
   </ol>
 
-  <h2>Non-goals for the first release</h2>
-  <ul>
-    <li>Platforms other than Instagram Reels (Facebook, TikTok, YouTube Shorts, LinkedIn, Google Business). See A8.</li>
-    <li>Using the owner's own video clips, AI avatars, or stock footage.</li>
-    <li>Engagement analytics for posted videos.</li>
-    <li>A spend cap. By client choice there is no budget limit today; see the pricing question in A9.</li>
-  </ul>
-
   <h2>Success criteria</h2>
-  <p>The release is accepted when each of these is observed in production with real keys:</p>
+  <p>The integration is done when each of these is true in rample.ai with real keys:</p>
   <table class="plain">
-    <thead><tr><th style="width:34%">Criterion</th><th>How it is checked</th></tr></thead>
+    <thead><tr><th style="width:32%">Criterion</th><th>How it is checked</th></tr></thead>
     <tbody>
-      <tr><td><strong>Manual video works end to end</strong></td><td>A real business makes a video from real photos: plan approved, every scene rendered, voice and music present, technical check passed, cost recorded.</td></tr>
-      <tr><td><strong>Zero invented facts</strong></td><td>No price, discount, date, time, phone number or address appears in a video unless it is in the business details or an active deal. The extended concept test reports 0 invented facts.</td></tr>
-      <tr><td><strong>Posting works and recovers</strong></td><td>A video posts as a Reel with the AI label; a failed post can be retried without a new render.</td></tr>
-      <tr><td><strong>Weekly posts run on their own</strong></td><td>A pilot business on "Review first" gets one video a week at its chosen slot in its own time zone for a week, with no staff help. Pause holds it; Off cancels it.</td></tr>
-      <tr><td><strong>Owner-fixable problems recover</strong></td><td>A skipped week (for example, too few photos) shows in "Needs you" and the run becomes due again as soon as the owner fixes it.</td></tr>
+      <tr><td><strong>Manual video works end to end</strong></td><td>From Marketing &gt; Posts &gt; Make a video, a real business makes a video from real Library photos: plan approved, every scene rendered, voice and music present, technical check passed, cost recorded, video saved to the Library.</td></tr>
+      <tr><td><strong>Zero invented facts</strong></td><td>No price, discount, date, time, phone number or address appears in a video unless it is in the business's data or an active deal.</td></tr>
+      <tr><td><strong>Posting works and recovers</strong></td><td>A video posts to the business's connected Instagram as a Reel with the AI label, appears in Posts &gt; Posted, and a failed post can be retried without a new render.</td></tr>
+      <tr><td><strong>Weekly posts include video</strong></td><td>A business with video on "Review first" gets one video a week at its slot in its time zone; it shows in Coming up and Needs you. Pause holds it; Off cancels it.</td></tr>
+      <tr><td><strong>Owner-fixable problems recover</strong></td><td>A skipped week (too few photos, Instagram not connected) shows in Needs you with a fix link, and runs again as soon as the owner fixes it.</td></tr>
       <tr><td><strong>Edits are cheap</strong></td><td>Changing only the caption style rebuilds the video with no new video-model cost; redoing one scene re-renders only that scene.</td></tr>
+      <tr><td><strong>Nothing else changed</strong></td><td>Every rample.ai screen outside Marketing behaves exactly as before, and the host's existing tests still pass.</td></tr>
     </tbody>
   </table>
-  <hr class="end">
 </section>
 
 <!-- ============================== A3 ============================== -->
@@ -91,201 +82,202 @@
   <h1 class="title">Users and modes</h1>
 
   <table>
-    <thead><tr><th style="width:20%">User</th><th style="width:40%">Needs</th><th>What they use</th></tr></thead>
+    <thead><tr><th style="width:20%">User</th><th style="width:38%">Needs</th><th>What they use</th></tr></thead>
     <tbody>
-      <tr><td>Busy owner (hands-off)</td><td>Videos that appear without effort, and a clear signal when something needs them</td><td>Weekly posts on Auto-post or Review first; "Needs you"; one-tap approval</td></tr>
-      <tr><td>Owner (hands-on)</td><td>Control over what is said and shown</td><td>Create &gt; Video with "Show me the plan first"; shot editing; Advanced editor; Ask Rample</td></tr>
-      <tr><td>Rample staff</td><td>See and fix videos that failed badly; manage models; watch jobs and costs</td><td>Review queue, Model registry and Ops (internal admin only)</td></tr>
+      <tr><td>Busy owner (hands-off)</td><td>Videos that appear without effort, and a clear signal when something needs them</td><td>Video in Weekly posts on Auto-post or Review first; Needs you; one-tap approval</td></tr>
+      <tr><td>Owner (hands-on)</td><td>Control over what is said and shown</td><td>Make a video with "Show me the plan first"; shot editing; advanced editor; "Want to change something?"</td></tr>
+      <tr><td>Rample staff</td><td>See and fix videos that failed badly; manage models; watch jobs and costs</td><td>Staff-only video admin pages inside Marketing, invisible to customers</td></tr>
     </tbody>
   </table>
 
-  <h2>Automation settings</h2>
+  <h2>Two ways to make a video</h2>
+  <table class="plain">
+    <thead><tr><th style="width:22%">Mode</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Manual</strong></td><td>Marketing &gt; Posts &gt; <strong>Make a video</strong>. The owner types a one-line idea (or taps a suggested one), chooses how hands-on to be, and gets a video.</td></tr>
+      <tr><td><strong>Automatic</strong></td><td>Part of <strong>Weekly posts</strong>. Rample picks an idea each week from the business's services, deals, photos and the holiday calendar, makes the video, and either waits for one-tap approval or posts it at a set time.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Video settings in Weekly posts</h2>
   <table class="plain">
     <thead><tr><th style="width:24%">Setting</th><th>Behaviour</th></tr></thead>
     <tbody>
-      <tr><td><strong>Off</strong></td><td>No automatic videos. Turning it off cancels runs in flight and holds queued posts.</td></tr>
-      <tr><td><strong>Review first</strong></td><td>Rample makes the video, then waits for the owner to approve it. Unapproved videos expire after 7 days, with a reminder on day 5.</td></tr>
+      <tr><td><strong>Off</strong> (default)</td><td>No automatic videos. Turning it off cancels runs in flight and holds queued posts.</td></tr>
+      <tr><td><strong>Review first</strong></td><td>Rample makes the video, then waits for approval. Unapproved videos expire after 7 days, with a reminder on day 5.</td></tr>
       <tr><td><strong>Auto-post</strong></td><td>Rample makes and posts the video at the chosen time, after the final checks. Anything doubtful falls back to Review first.</td></tr>
-      <tr><td><strong>Pause</strong></td><td>Temporarily holds automation without losing settings.</td></tr>
+      <tr><td><strong>Pause</strong></td><td>The existing Weekly posts Pause also holds videos, without losing settings.</td></tr>
       <tr><td><strong>Approve the plan first</strong></td><td>Optional: the owner approves each plan before any money is spent on rendering.</td></tr>
-      <tr><td><strong>Cadence</strong></td><td>1 to 3 videos a week (default 1). Posting days and times in the business's time zone (daylight-saving safe), or "post as soon as it's ready".</td></tr>
-      <tr><td><strong>Steer</strong></td><td>The owner tells automatic mode what to talk about between two dates, for example a sale.</td></tr>
+      <tr><td><strong>Videos per week</strong></td><td>1 to 3 (default 1). Posting days and times in the business's time zone (daylight-saving safe), or "post as soon as it's ready".</td></tr>
+      <tr><td><strong>Steer</strong></td><td>"What should videos talk about?" between two dates, for example a sale.</td></tr>
     </tbody>
   </table>
-  <hr class="end">
 </section>
 
 <!-- ============================== A4 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part A &middot; Section A4</div>
   <h1 class="title">Functional requirements</h1>
-  <p class="lead">Every requirement below is implemented and tested in the source. IDs are for reference in reviews and tickets.</p>
+  <p class="lead">Every requirement is implemented and tested in the source. IDs are for reference in commits and reviews.</p>
 
   <h2>Business facts</h2>
-  <div class="req"><div class="id">FR-01</div><div class="tx">Store name, business type, audience, tone, services (each with separate name and price), address, phone, hours, booking link, call-to-action text, brand colors, logo, time zone and extra facts.</div></div>
-  <div class="req"><div class="id">FR-02</div><div class="tx">Store deals (promotions) with offer text, price and start and end dates. Only deals active on the posting date may be mentioned.</div></div>
-  <div class="req"><div class="id">FR-03</div><div class="tx">Provide a built-in US holiday and season calendar, plus the owner's own events, closures and holidays. Each item can be muted.</div></div>
+  <div class="req"><div class="id">FR-01</div><div class="tx">Read the business's name, type, audience, tone, services (name and price), address, phone, hours, booking link, brand colors, logo and time zone from where rample.ai already stores them. Never copy them into a second store that can drift.</div></div>
+  <div class="req"><div class="id">FR-02</div><div class="tx">Video-only details that rample.ai does not already store (call-to-action text, deals with dates, hours if missing, extra facts, holidays and events, caption style, voice, music) are edited in <strong>Marketing &gt; Posts &gt; Video settings</strong>.</div></div>
+  <div class="req"><div class="id">FR-03</div><div class="tx">Deals have offer text, price and start and end dates; only deals active on the posting date may be mentioned. A built-in US holiday and season calendar plus the owner's own events, closures and holidays, each mutable.</div></div>
 
-  <h2>Photos</h2>
-  <div class="req"><div class="id">FR-04</div><div class="tx">Upload photos (shrunk in the browser), with a rights confirmation and a customer-face consent flag. Photos can be disabled or deleted.</div></div>
-  <div class="req"><div class="id">FR-05</div><div class="tx">AI-tag each photo in the background: area (one of 11: storefront, sign, interior, workstation, products, finished work, wash station, waiting area, reception, team, detail), angle, subject, people, faces, customer face, visible text, quality issues, animation suitability and motion ideas.</div></div>
-  <div class="req"><div class="id">FR-06</div><div class="tx">A photo is usable only if tagged, at least 720 px on its short side, and has consent when a customer's face shows. A business needs at least <strong>6 usable photos from 4 areas</strong> before a video can be made; show a checklist of requested shots until then.</div></div>
+  <h2>Photos (Marketing &gt; Library)</h2>
+  <div class="req"><div class="id">FR-04</div><div class="tx">Use Library photos whose source is <strong>Uploaded</strong> or <strong>From your website</strong>. Never use "Made by Rample AI" images. Each photo needs a rights confirmation, and consent when a customer's face shows. The owner can exclude a photo from videos.</div></div>
+  <div class="req"><div class="id">FR-05</div><div class="tx">AI-tag each eligible photo in the background when it enters the Library: area (one of 11: storefront, sign, interior, workstation, products, finished work, wash station, waiting area, reception, team, detail), angle, subject, people, faces, customer face, visible text, quality issues, animation suitability and motion ideas.</div></div>
+  <div class="req"><div class="id">FR-06</div><div class="tx">A photo is usable if tagged, at least 720 px on its short side, and consented where a customer's face shows. A video needs <strong>6 usable photos from 4 areas</strong>; until then show a checklist of requested shots.</div></div>
 
   <h2>Ideas</h2>
-  <div class="req"><div class="id">FR-07</div><div class="tx">Support 10 idea types: offer, service showcase, space highlight, welcome, booking reminder, seasonal, event, team intro, process, location spotlight. Each has prerequisites checked in code (for example, "offer" needs an active deal).</div></div>
+  <div class="req"><div class="id">FR-07</div><div class="tx">10 idea types: offer, service showcase, space highlight, welcome, booking reminder, seasonal, event, team intro, process, location spotlight, each with prerequisites (for example, "offer" needs an active deal).</div></div>
   <div class="req"><div class="id">FR-08</div><div class="tx">Score candidate ideas 0 to 100: rotation 30, timing 25, photo fit 20, owner feedback 10, facts 10, hook 5. Closures reduce visit-inviting ideas. The AI only breaks near-ties (within 5 points).</div></div>
-  <div class="req"><div class="id">FR-09</div><div class="tx">"Suggest ideas" scores 6 candidates and shows the top 3, each with why it was picked. Automatic runs score 4 per run.</div></div>
+  <div class="req"><div class="id">FR-09</div><div class="tx">"Suggest a topic" scores 6 candidates and shows the top 3, each with why it was picked. Automatic runs score 4.</div></div>
 
   <h2>Planning</h2>
-  <div class="req"><div class="id">FR-10</div><div class="tx">Turn a one-line idea (or none) into a brief: goal, audience, offer, hook idea, call to action. Ask at most one clarifying question.</div></div>
-  <div class="req"><div class="id">FR-11</div><div class="tx">Write a storyboard: scenes with role (hook, showcase, proof, call to action), photo, duration, motion direction, voiceover line and on-screen text, plus caption and hashtags. Validate it against the rules in A6 and regenerate once automatically on failure.</div></div>
+  <div class="req"><div class="id">FR-10</div><div class="tx">Turn a one-line idea (or none) into a brief: goal, audience, offer, hook, call to action. Ask at most one clarifying question.</div></div>
+  <div class="req"><div class="id">FR-11</div><div class="tx">Write a storyboard (scenes with role, photo, duration, motion direction, voiceover and on-screen text; caption and hashtags), validate it against A6, and regenerate once automatically on failure.</div></div>
   <div class="req"><div class="id">FR-12</div><div class="tx">Pick a video model per scene, validated by code against hard limits (A6.3).</div></div>
-  <div class="req"><div class="id">FR-13</div><div class="tx">Edit the plan by chat ("describe what to change"), per scene inline, or per scene by chat. Every edit makes a new version; versions are never overwritten.</div></div>
+  <div class="req"><div class="id">FR-13</div><div class="tx">Edit the plan by chat, per scene inline, or per scene by chat. Every edit makes a new version; versions are never overwritten.</div></div>
 
   <h2>Making the video</h2>
-  <div class="req"><div class="id">FR-14</div><div class="tx">Render each scene as its own job with queueing, polling, timeouts, cancel, automatic fallback to other models, and out-of-credits detection.</div></div>
-  <div class="req"><div class="id">FR-15</div><div class="tx">Run an AI visual check on the raw clips before assembly (warped faces or hands, garbled text, changed logos or backgrounds, watermarks, flicker, off-topic). Re-render a failing scene on another model. Required for automatic videos; a per-business warning for manual ones.</div></div>
-  <div class="req"><div class="id">FR-16</div><div class="tx">Voiceover from a vetted list of ElevenLabs voices (Alice, Sarah, Adam, Antoni, Liam) with samples, read per scene or as one continuous track, with mood settings.</div></div>
-  <div class="req"><div class="id">FR-17</div><div class="tx">Music from a starter library (7 moods), optional licensed tracks, owner uploads, or an AI-composed instrumental track. Music ducks under the voice.</div></div>
-  <div class="req"><div class="id">FR-18</div><div class="tx">Assemble a 1080&times;1920 MP4 with captions, business details (offer, address, hours, call to action), logo and end card. A caption designer offers 5 presets (classic, reels-safe, bold, minimal, brand) and controls for font, color, size, background, placement and animation.</div></div>
-  <div class="req"><div class="id">FR-19</div><div class="tx">Run a technical check on the final file: duration, streams, resolution and loudness.</div></div>
+  <div class="req"><div class="id">FR-14</div><div class="tx">Render each scene as its own job with queueing, polling, timeouts, cancel, fallback to other models, and out-of-credits detection.</div></div>
+  <div class="req"><div class="id">FR-15</div><div class="tx">AI visual check of raw clips before assembly (warped faces or hands, garbled text, changed logos or backgrounds, watermarks, flicker, off-topic); re-render a failing scene on another model. Required for automatic videos; a warning for manual ones.</div></div>
+  <div class="req"><div class="id">FR-16</div><div class="tx">Voiceover from 5 vetted ElevenLabs voices (Alice, Sarah, Adam, Antoni, Liam) with samples, read per scene or as one continuous track.</div></div>
+  <div class="req"><div class="id">FR-17</div><div class="tx">Music from a starter library (7 moods), optional licensed tracks, owner uploads, or an AI-composed instrumental. Music ducks under the voice.</div></div>
+  <div class="req"><div class="id">FR-18</div><div class="tx">Assemble a 1080&times;1920 MP4 with captions, business details (offer, address, hours, call to action), logo and end card. Caption designer: 5 presets (classic, reels-safe, bold, minimal, brand) plus font, color, size, background, placement and animation.</div></div>
+  <div class="req"><div class="id">FR-19</div><div class="tx">Technical check of the final file: duration, streams, resolution, loudness. Save the finished video to the Library as "Made by Rample AI".</div></div>
 
   <h2>After the video</h2>
-  <div class="req"><div class="id">FR-20</div><div class="tx">Advanced editor: change caption, text, voice, music or one scene; only what changed is redone. "Ask Rample" turns a plain-language request into a planned edit that the owner confirms.</div></div>
+  <div class="req"><div class="id">FR-20</div><div class="tx">Advanced editor: change caption, text, voice, music or one scene; only what changed is redone. A "Want to change something?" box on the video page turns a plain request into a planned edit the owner confirms.</div></div>
   <div class="req"><div class="id">FR-21</div><div class="tx">Owner feedback: thumbs up or down (a reason is required on thumbs down) and 1 to 5 stars. Feedback feeds idea scoring.</div></div>
 
-  <h2>Posting and automation</h2>
-  <div class="req"><div class="id">FR-22</div><div class="tx">Post to Instagram Reels (professional accounts) with the AI-generated label, after final checks (A6.6). Show posting status, with Reconnect and Retry. Retrying never re-renders.</div></div>
-  <div class="req"><div class="id">FR-23</div><div class="tx">Automatic mode settings and behaviour as in A3, with a "This week" status panel in plain words and a "Needs you" list.</div></div>
-  <div class="req"><div class="id">FR-24</div><div class="tx">In-app notifications and email alerts, at most one email per kind per day, with preferences (approvals, problems, posted).</div></div>
+  <h2>Posting, automation and notifications</h2>
+  <div class="req"><div class="id">FR-22</div><div class="tx">Post to Instagram Reels through the business's existing rample.ai Instagram connection (professional accounts), with the AI-generated label, after final checks (A6.6). Show status with Reconnect and Retry; retrying never re-renders.</div></div>
+  <div class="req"><div class="id">FR-23</div><div class="tx">Video in Weekly posts as described in A3, with a plain-words "This week" status and items in Needs you.</div></div>
+  <div class="req"><div class="id">FR-24</div><div class="tx">Notify through rample.ai's notification service (bell and email): plan waiting, video ready, video posted, run skipped for an owner-fixable reason, problem, expiry reminder. At most one email per kind per business per day.</div></div>
 
   <h2>Costs and staff tools</h2>
-  <div class="req"><div class="id">FR-25</div><div class="tx">Record the dollar cost of each video: billed video seconds times the model's per-second price, plus every AI and voice call made for it.</div></div>
-  <div class="req"><div class="id">FR-26</div><div class="tx">Staff-only tools: a Review queue (major problems only), a Model registry (enable, disable, pin, prompt guidelines, costs) and an Ops page (jobs, email deliveries, costs, errors).</div></div>
-  <hr class="end">
+  <div class="req"><div class="id">FR-25</div><div class="tx">Record the dollar cost of each video: billed video seconds times the model's per-second price, plus every AI and voice call made for it. Show it to staff.</div></div>
+  <div class="req"><div class="id">FR-26</div><div class="tx">Staff-only pages inside Marketing: Review queue (major problems only), Model registry (enable, disable, pin, prompt guidelines, costs) and Ops (jobs, deliveries, costs, errors).</div></div>
 </section>
 
 <!-- ============================== A5 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part A &middot; Section A5</div>
-  <h1 class="title">User experience and flows</h1>
-  <p class="lead">Screens are described by purpose, not layout. In rample.ai they are built with the host's own components and tone. Writing style: plain words for busy owners, one main action per screen, the rest under "More options". Customers never see model names, provider errors or prompts.</p>
+  <h1 class="title">Where it lives in Marketing</h1>
+  <p class="lead">rample.ai's Marketing page today: a dark navy layout with orange primary buttons, the title "Marketing", the subtitle "Your posts, your messages to customers, and everything you make", and tabs Posts, Messages and Library. Build every screen below with those same components and that tone.</p>
 
-  <h2>A5.1 Make a video (Marketing &gt; Create &gt; Video)</h2>
-  <ol>
-    <li><strong>"What should we post about?"</strong> One text box. Empty is allowed: Rample picks the idea.</li>
-    <li><strong>"Suggest a topic"</strong> shows 3 ideas, each with why it was picked. Tapping one fills the box.</li>
-    <li><strong>"Use my photos"</strong> lets the owner prefer specific Library photos.</li>
-    <li><strong>Library check.</strong> Below 6 usable photos from 4 areas, show what is missing and link to the Library checklist. Do not start a video.</li>
-    <li><strong>"When it's ready..."</strong> three choices:
-      <ul>
-        <li><strong>Let me watch it first:</strong> Rample drafts and approves the plan, makes the video, then waits. The owner posts with one tap.</li>
-        <li><strong>Post it for me:</strong> the same, then posts after the final checks. Posts once per project, never without a voiceover.</li>
-        <li><strong>Show me the plan first:</strong> the owner edits every scene and word, then approves. Nothing is rendered before approval.</li>
-      </ul>
-    </li>
-    <li><strong>"Customize"</strong> (the host's platform, goal and brand voice panel) feeds the brief.</li>
-  </ol>
-
-  <h2>A5.2 The plan screen</h2>
-  <p>Shot cards in order: photo, duration, what the scene shows, voiceover line and on-screen text. Below: the whole voiceover, caption and hashtags, music and voice. Actions: edit a shot (description, voiceover, on-screen text up to 90 characters, duration, photo, or "describe what to change" for that shot), version history, "describe what to change" for the whole plan, and <strong>Before you post</strong>: an acknowledgment, then <strong>Approve the plan</strong>. If videos are billed, show the estimated cost here.</p>
-
-  <h2>A5.3 Making the video</h2>
-  <p>Progress steps: Writing the plan, Animating scene N of M (with time left), Checking, Adding voice and music, Putting it together. The page refreshes itself; the owner can leave and is notified when the video is ready.</p>
-
-  <h2>A5.4 Your video is ready</h2>
-  <p>The player, <strong>Approve &amp; post</strong>, and <strong>Want to change something?</strong> (Ask Rample). Below: caption (editable, "Regenerate caption"), caption style, music, voice, feedback, cost and Delete. Warnings when relevant: the basic voice was used, the visual check spotted something, the technical check failed.</p>
-
-  <h2>A5.5 Posting results</h2>
-  <p>Status per platform: queued, posting, posted with a link, or failed with Reconnect and Retry. The host's Posts "Posted" list (last 14 days) includes videos.</p>
-
-  <h2>A5.6 Weekly posts (Marketing &gt; Posts)</h2>
-  <p>The host already has a "Weekly posts" card with Needs you, Connect, Pause and Settings, plus "Coming up", "Posted" and "How posts are chosen". Video joins it:</p>
+  <h2>A5.1 Posts tab (<code>/dashboard/marketing/posts</code>)</h2>
+  <p>Today it shows, in order: <strong>Weekly posts</strong> (a card with Needs you, Connect Facebook or Instagram, Pause, Settings, Details), <strong>Coming up</strong>, <strong>How posts are chosen</strong>, a Library photo tip banner, and <strong>Posted</strong> (the last 14 days). Video joins it like this:</p>
   <ul>
-    <li><strong>Settings:</strong> as in A3.</li>
-    <li><strong>Coming up:</strong> the next planned video with its idea, planned post time and state (waiting for photos, planned, making, waiting for you, scheduled).</li>
-    <li><strong>This week:</strong> what happens next, in plain words.</li>
-    <li><strong>How posts are chosen:</strong> idea types, the calendar, scoring and the variety rule, in plain words.</li>
-    <li><strong>Needs you:</strong> a red item when a video waits for approval, a run was skipped for a reason the owner can fix (add photos, reconnect Instagram, confirm consent), or a video went to staff review.</li>
+    <li><strong>New "Videos" section</strong> directly below the Weekly posts card: the heading "Videos", the line "Short Reels made from your own photos", a primary <strong>Make a video</strong> button, a "Video settings" link, and the latest videos as cards (poster, title, state: Planning, Waiting for you, Making, Ready, Posted, Failed). "See all" opens the video list.</li>
+    <li><strong>Weekly posts card:</strong> the Needs you line counts video items too. Settings gains a <strong>Video</strong> group with the settings in A3. Pause also pauses videos.</li>
+    <li><strong>Coming up:</strong> planned videos appear with their idea, planned post time and state (waiting for photos, planned, making, waiting for you, scheduled).</li>
+    <li><strong>How posts are chosen:</strong> adds a paragraph on video ideas: the idea types, the calendar, scoring and the 14-day variety rule, in plain words.</li>
+    <li><strong>Posted:</strong> posted videos appear alongside other posts, with a link to the Reel.</li>
+    <li><strong>Photo tip banner:</strong> when the Library is below the video minimum, it says how many usable photos and areas are missing, linking to the Library.</li>
   </ul>
 
-  <h2>A5.7 Library (Marketing &gt; Library)</h2>
-  <p>Per photo: its area (for example Storefront, Team, Finished work), a "usable for video" badge or the reason it is not (too small, blurry, watermark), and the consent and rights toggles. Show the requested-shots checklist while the library is below the minimum.</p>
+  <h2>A5.2 Make a video</h2>
+  <ol>
+    <li><strong>"What should we post about?"</strong> One text box. Empty is allowed: Rample picks the idea.</li>
+    <li><strong>"Suggest a topic"</strong> shows 3 ideas, each with why it was picked.</li>
+    <li><strong>"Use my photos"</strong> lets the owner prefer specific Library photos.</li>
+    <li><strong>Library check.</strong> Below 6 usable photos from 4 areas, show what is missing with a link to the Library. Do not start.</li>
+    <li><strong>"When it's ready..."</strong>: <em>Let me watch it first</em> (Rample approves the plan, makes the video, then waits); <em>Post it for me</em> (same, then posts after the final checks; once per video, never without a voiceover); <em>Show me the plan first</em> (the owner edits every scene, then approves; nothing renders before approval).</li>
+  </ol>
 
-  <h2>A5.8 Business details</h2>
-  <p>Services &amp; pricing, Website and Settings already exist in the host. Add only what is missing: call-to-action text, deals with dates, hours, holidays and events with Mute, and the video text style. Prefer extending existing pages over a new page.</p>
+  <h2>A5.3 The video page</h2>
+  <p>One page per video, showing the screen for its stage:</p>
+  <ul>
+    <li><strong>Plan:</strong> shot cards (photo, duration, what it shows, voiceover, on-screen text up to 90 characters), the whole voiceover, caption and hashtags, music and voice. Edit a shot, version history, "describe what to change", then <strong>Before you post</strong> (an acknowledgment) and <strong>Approve the plan</strong>.</li>
+    <li><strong>Making:</strong> progress steps (Writing the plan, Animating scene N of M, Checking, Adding voice and music, Putting it together). Refreshes itself; the owner can leave and is notified.</li>
+    <li><strong>Ready:</strong> the player, <strong>Approve &amp; post</strong>, and <strong>Want to change something?</strong>. Below: caption (editable, Regenerate), caption style, music, voice, feedback, Delete. Warnings when relevant (backup voice used, visual check concern, technical check failed). "More options" opens the advanced editor.</li>
+    <li><strong>Posting and posted:</strong> status (queued, posting, posted with link, failed with Reconnect and Retry).</li>
+  </ul>
 
-  <h2>A5.9 Staff tools</h2>
-  <p>Review queue (a scene failed on every model, or the final file failed its technical check twice), Model registry and Ops. These sit in the host's internal admin area behind a staff role and are never visible to customers.</p>
-  <hr class="end">
+  <h2>A5.4 Video settings</h2>
+  <p>A page or panel reached from the Videos section and from Weekly posts Settings. It holds only what rample.ai does not already store: call-to-action text, deals with dates, hours (if missing), extra facts, holidays and events with Mute, caption style (the caption designer), default voice and music, and email alert preferences for video. Services, prices, address and website photos are shown read-only with a link to where the owner edits them today.</p>
+
+  <h2>A5.5 Library tab (<code>/dashboard/marketing/library</code>)</h2>
+  <p>Today: storage meter, Generate, Upload files, a drop zone, search, category filter, chips (All, Images, Videos, Logos; Anywhere, Uploaded, Made by Rample AI, From your website; Pinned only) and a grid of items with type, source and age. Add:</p>
+  <ul>
+    <li>On each eligible photo: its area (for example Storefront, Team, Finished work) and a small "Ready for video" badge, or the reason it is not (too small, blurry, watermark, needs consent).</li>
+    <li>In a photo's detail view: "Use in videos" (on by default), "I have the rights to this photo" and "A customer's face is visible: I have their consent". Photos are not used until rights are confirmed, so the checklist also offers "I have the rights to all my uploaded photos" in one tap.</li>
+    <li>A "Ready for video" filter chip and, while below the minimum, the requested-shots checklist above the grid.</li>
+    <li>Finished videos appear as Videos, source "Made by Rample AI", and open their video page.</li>
+    <li>If Generate (or anything else in Marketing) already makes AI videos, its video option now runs this pipeline. Image generation is unchanged.</li>
+  </ul>
+
+  <h2>A5.6 Staff pages</h2>
+  <p>Review queue, Model registry and Ops, at staff-only routes inside Marketing. Not linked or visible for customers; a customer opening the URL gets "not found".</p>
 </section>
 
 <!-- ============================== A6 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part A &middot; Section A6</div>
   <h1 class="title">Product rules (the guarantees)</h1>
-  <p class="lead">These rules are the product. Most exist because a real render, post or bill went wrong without them. Each is enforced in code and covered by tests; none may be dropped in the move to rample.ai without an owner decision.</p>
+  <p class="lead">These rules are the product. Most exist because a real render, post or bill went wrong without them. Each is enforced in the source's code and tests and must survive the move unchanged.</p>
 
   <h2>A6.1 Facts and text</h2>
   <ol>
-    <li>A video may state only prices, discounts, dates, times, phone numbers and addresses that appear in the business details or an active deal. The brief, storyboard, voiceover, on-screen text and caption are all checked, with one automatic regeneration, then an error. Facts are checked again at posting time against deals valid then.</li>
+    <li>A video may state only prices, discounts, dates, times, phone numbers and addresses found in the business's data or an active deal. Brief, storyboard, voiceover, on-screen text and caption are all checked, with one automatic regeneration, then an error. Facts are checked again at posting time.</li>
     <li>Video models never draw text, prices or logos. Their directions say: no speech, no on-screen text, no new objects, background exactly as in the photo.</li>
     <li>By default ("details only") the video shows only verified business details (offer, address, hours, call to action) and no subtitles. Subtitles are a setting.</li>
-    <li>Automatic videos avoid words like "today", because a video may post days after it is made.</li>
-    <li>A steer that mentions a price or date is accepted as a topic only, with a prompt to add the deal.</li>
+    <li>Automatic videos avoid words like "today": a video may post days after it is made.</li>
+    <li>A steer mentioning a price or date is accepted as a topic only, with a prompt to add the deal.</li>
   </ol>
 
   <h2>A6.2 Storyboard limits</h2>
   <ul>
-    <li>Total runtime must be <strong>6 to 30 seconds</strong>; the target is 10 to 15 (outside the target is a warning). 1 to 8 scenes, target 3 to 5. Each scene 1 to 8 seconds, within the chosen model's allowed lengths.</li>
+    <li>Total runtime <strong>6 to 30 seconds</strong> (target 10 to 15; outside the target is a warning). 1 to 8 scenes, target 3 to 5. Each scene 1 to 8 seconds, within the model's allowed lengths.</li>
     <li>Scene 1 is the only hook: 3 seconds or less, never an end card, and it leads with the offer when there is one.</li>
-    <li>On-screen text at most 90 characters; at most 3 detail overlays, each on screen at least 2 seconds; at most one end card, and it is last.</li>
-    <li>A scene whose photo shows text (sign, logo, menu) lasts <strong>5 seconds or less</strong> and may only use Kling or Seedance. In production, garbled text came only from photos that already had text.</li>
-    <li>Voiceover pace about 2.8 words per second. A line that runs long is re-read once up to 1.15&times; faster; if it still does not fit, the scene fails with "shorten this line". Never cut mid-word.</li>
-    <li>Preferred shots: over the shoulder, from behind, close-ups of hands, products and finished work, environment motion. Full faces doing complex actions are a last resort (the team's tests rated hair cutting with clippers and scissors high risk on every model).</li>
+    <li>On-screen text at most 90 characters; at most 3 detail overlays of at least 2 seconds each; at most one end card, last.</li>
+    <li>A scene whose photo shows text (sign, logo, menu) lasts <strong>5 seconds or less</strong> and uses only Kling or Seedance.</li>
+    <li>Voiceover about 2.8 words per second. A long line is re-read once up to 1.15&times; faster; if it still does not fit, the scene fails with "shorten this line". Never cut mid-word.</li>
+    <li>Preferred shots: over the shoulder, from behind, close-ups of hands, products and finished work, environment motion. Full faces doing complex actions are a last resort.</li>
   </ul>
 
   <h2>A6.3 Model choice</h2>
   <ul>
-    <li>The AI picks a model per scene on quality only; cost is not a factor (client decision).</li>
-    <li>Code validates every pick: model enabled and usable, animates from a photo, length allowed, 9:16 supported, and no model that warps text on a text photo. Invalid picks are corrected or re-asked.</li>
-    <li>Only models whose provider has a key and is not out of credits are offered. Each scene gets an ordered fallback list from the same set.</li>
+    <li>The AI picks a model per scene on quality only.</li>
+    <li>Code validates every pick: enabled and usable, animates from a photo, length allowed, 9:16 supported, no text-warping model on a text photo. Invalid picks are corrected or re-asked.</li>
+    <li>Only models whose provider has a key and is not out of credits are offered; each scene gets an ordered fallback list from that set.</li>
   </ul>
 
   <h2>A6.4 Rendering and spend safety</h2>
   <ul>
-    <li>At most 3 render attempts per scene, then the Review queue. Each attempt has a unique key so a retry never double-submits.</li>
-    <li>A job not finished after max(25 minutes, 6&times; the model's typical time) is cancelled where the provider allows, so it is not billed twice.</li>
-    <li><strong>Out of credits:</strong> Higgsfield accepts jobs and then fails them when the account is empty. When detected, that provider's models are skipped for 30 minutes so scenes fall back to a provider with credit instead of failing in a cascade.</li>
-    <li>Each model runs only on its own provider; there is no hidden backup provider.</li>
-    <li>Deleting a project cancels queued jobs and, where possible, submitted ones. Clips already submitted may still be billed.</li>
+    <li>At most 3 render attempts per scene, then the staff Review queue. Each attempt has a unique key so a retry never double-submits.</li>
+    <li>A job not finished after max(25 minutes, 6&times; the model's typical time) is cancelled where possible, so it is not billed twice.</li>
+    <li><strong>Out of credits:</strong> Higgsfield accepts jobs and then fails them when the account is empty. When detected, that provider is skipped for 30 minutes so scenes fall back to a provider with credit.</li>
+    <li>Each model runs only on its own provider; no hidden backup provider.</li>
+    <li>Deleting a video cancels its queued jobs and, where possible, submitted ones.</li>
     <li>Edits reuse unchanged clips. Changing text, captions, music or voice never re-renders video.</li>
   </ul>
 
   <h2>A6.5 Voice</h2>
   <ul>
     <li>A missing voiceover is never a silent success. If ElevenLabs fails, a basic built-in voice is used where the server supports it (not on Vercel) and the video is flagged; an Auto-post video with the backup voice waits for the owner. If no voice can be made, the video is marked voice "failed": the owner sees "Retry voiceover" or can confirm posting without a voice, and it never auto-posts.</li>
-    <li>Voice audio is cached by text, voice and settings, so retries and rebuilds never pay twice.</li>
-    <li>Loudness is normalized and music ducks under the voice.</li>
+    <li>Voice audio is cached by text, voice and settings, so retries never pay twice. Loudness is normalized; music ducks under the voice.</li>
   </ul>
 
   <h2>A6.6 Automation and posting</h2>
   <ul>
     <li>Off, Pause and Review first are honoured at every step up to posting.</li>
-    <li>Automatic runs need a policy approval, which is invalidated when settings, the weekly cap or staff operations change.</li>
-    <li>At most one automatic post per 24 hours; the same idea type and photos are not repeated within 14 days.</li>
-    <li>Problems the owner can fix (automation consent, too few photos, Instagram disconnected) skip the run with a clear message, retry after 1, 6 and 24 hours, and become due at once when the owner fixes them. Other failures retry once after 1 hour.</li>
-    <li>A run stuck for 30 minutes is recovered automatically.</li>
-    <li><strong>Final checks before every post:</strong> the owner's or policy approval is still valid; automation is still on and not paused (automatic videos); the weekly cap and 24-hour gap still hold (automatic videos); the visual check passed (Auto-post); a voiceover is present or explicitly waived; the technical check passed; every fact still has a current source; the caption is within 2,200 characters with no banned words; every customer-face photo has consent and no photo was deleted; the Instagram account is connected, professional and under its publishing limit; the AI-generated label is set.</li>
-    <li><strong>Pre-production test mode</strong> (on until switched off at launch) allows unlimited test runs and skips the consent box, weekly cap, 24-hour gap and variety rule. It must be off at launch.</li>
+    <li>Automatic runs need a policy approval, invalidated when settings, the weekly cap or staff operations change.</li>
+    <li>At most one automatic video post per 24 hours; the same idea type and photos are not repeated within 14 days.</li>
+    <li>Owner-fixable problems (automation consent, too few photos, Instagram not connected) skip the run with a clear message, retry after 1, 6 and 24 hours, and become due at once when fixed. Other failures retry once after 1 hour. A run stuck for 30 minutes is recovered.</li>
+    <li><strong>Final checks before every post:</strong> approval still valid; automation still on and not paused (automatic videos); weekly cap and 24-hour gap still hold (automatic videos); visual check passed (Auto-post); voiceover present or explicitly waived; technical check passed; every fact still has a current source; caption within 2,200 characters with no banned words; every customer-face photo consented and none deleted; Instagram connected, professional and under its publishing limit; AI-generated label set.</li>
+    <li><strong>Pre-production test mode</strong> relaxes the consent box, weekly cap, 24-hour gap and variety rule for testing. It is off in rample.ai production.</li>
   </ul>
 
   <h2>A6.7 Feedback and review</h2>
   <ul>
     <li>Thumbs down needs a reason; stars are 1 to 5. A thumbs up on a waiting video approves it for posting.</li>
-    <li>The Review queue gets only major problems. There is no reviewer step before normal posting and no auto-post unlock rule (both removed at the client's request).</li>
+    <li>The staff Review queue gets only major problems (a scene failed on every model, or the final file failed its technical check twice). There is no reviewer step before normal posting.</li>
   </ul>
-  <hr class="end">
 </section>
 
 <!-- ============================== A7 ============================== -->
@@ -294,87 +286,78 @@
   <h1 class="title">Non-functional requirements</h1>
 
   <h2>Security and privacy</h2>
-  <p>The source passed an OWASP Top 10 review. These properties must hold in rample.ai:</p>
   <ul>
-    <li><strong>Isolation:</strong> every video, photo, plan and run belongs to one business, and every read and write checks it. Staff tools need a staff role.</li>
-    <li><strong>Secrets:</strong> all keys live in a secret store; social tokens are encrypted at rest.</li>
-    <li><strong>Rate limits</strong> on actions that spend money: 60 video-making or video-changing requests per hour per user, 300 photo uploads per hour, 30 new voice samples per hour; sign-in 10 attempts per address and 30 in total per 15 minutes.</li>
+    <li><strong>Isolation:</strong> every video, plan, run and photo tag belongs to one business, and every read and write checks it. Staff pages need a staff role.</li>
+    <li><strong>Secrets</strong> stay in rample.ai's secret store; social tokens stay encrypted where rample.ai keeps them.</li>
+    <li><strong>Rate limits</strong> on actions that spend money: 60 video-making or video-changing requests per hour per user, 30 new voice samples per hour.</li>
     <li><strong>Uploads</strong> are processed only as images or audio, so a disguised file cannot make the media tools fetch URLs or read server files.</li>
     <li><strong>Errors:</strong> customers see a plain message, never provider responses, SQL errors or file paths.</li>
     <li><strong>Media links</strong> are signed and expire; links handed to providers are short-lived and revoked after use.</li>
-    <li><strong>AI boundaries:</strong> the AI never gets tools that call providers or post. It only returns structured data that code validates.</li>
+    <li><strong>AI boundaries:</strong> the AI never gets tools that call providers or post; it only returns structured data that code validates.</li>
   </ul>
 
-  <h2>Cost (production observations)</h2>
+  <h2>Cost</h2>
   <table>
-    <thead><tr><th style="width:26%">Model</th><th style="width:16%">Provider</th><th style="width:14%">$ / second</th><th>Strengths and limits</th></tr></thead>
+    <thead><tr><th style="width:26%">Model</th><th style="width:15%">Provider</th><th style="width:13%">$ / second</th><th>Strengths and limits</th></tr></thead>
     <tbody>
-      <tr><td>Kling 4.0</td><td>Higgsfield</td><td>0.1257</td><td>Most realistic people, hands and faces; allowed for photos with text</td></tr>
-      <tr><td>Seedance 2.5</td><td>Higgsfield</td><td>0.1177</td><td>Most cinematic camera work and atmosphere; allowed for photos with text</td></tr>
+      <tr><td>Kling 4.0</td><td>Higgsfield</td><td>0.1257</td><td>Most realistic people, hands and faces; allowed on photos with text</td></tr>
+      <tr><td>Seedance 2.5</td><td>Higgsfield</td><td>0.1177</td><td>Most cinematic camera work and atmosphere; allowed on photos with text</td></tr>
       <tr><td>Wan 3.0 Prime</td><td>Higgsfield</td><td>0.051</td><td>Highest fidelity to products and finished work; not for photos with text</td></tr>
       <tr><td>Gemini Omni 1.2 Flash</td><td>Pika</td><td>0.1214</td><td>Follows detailed directions; not for photos with text; its sound is removed</td></tr>
     </tbody>
   </table>
-  <ul>
-    <li>A 15 second video renders about 15 seconds of AI video: roughly <strong>$0.75 to $1.90</strong> in video credits depending on the models picked, plus AI planning (a few cents to tens of cents, more with edits and the visual check) and voice (a few cents).</li>
-    <li>A two-day production audit found no runaway loops. Waste came from out-of-credit failures, timeouts that could double-bill, clips for deleted videos that still finished, and visual-check re-renders for garbled text. Each now has a rule in A6.</li>
-  </ul>
+  <p>A 15 second video costs roughly <strong>$0.75 to $1.90</strong> in video credits, plus AI planning (a few cents to tens of cents) and voice (a few cents). There is no spend cap.</p>
 
   <h2>Performance</h2>
   <ul>
-    <li>Scenes render in parallel; a video is typically ready in minutes. Each clip may take up to 25 minutes before timing out.</li>
+    <li>Scenes render in parallel; a video is typically ready in minutes. A clip may take up to 25 minutes before timing out.</li>
     <li>Automatic runs start early enough to meet the posting slot, using the 90th percentile of recent run times once 10 runs exist.</li>
-    <li>Media is served by redirecting to the storage provider's signed URL (not streamed through the app), link expiries are rounded so browsers cache them, and lists show 540 px previews.</li>
+    <li>Media is served by redirect to signed storage URLs (never streamed through the app server), with stable link expiries so browsers cache them, and 540 px previews in lists.</li>
   </ul>
-  <hr class="end">
 </section>
 
 <!-- ============================== A8 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part A &middot; Section A8</div>
-  <h1 class="title">Roadmap: ideas not built yet</h1>
-  <p class="lead">From the BAXA meeting notes (October to November 2026). None of these exist in the source. Build them after the integration if the owner wants them.</p>
-  <ol>
-    <li><strong>Style sliders</strong> for professionalism, realism, virality, charm and humor, feeding the brief and model choice.</li>
-    <li><strong>Text-only videos</strong> for owners with few photos (needs image generation or stock, which conflicts with "present, never invent"; decide first).</li>
-    <li><strong>The owner's own video clips</strong> from the Library: cut real footage into scenes, or use a clip as a motion reference.</li>
-    <li><strong>A filming checklist</strong> for each ad cycle (for example, 5 short clips to record) and the "trendjacking" idea.</li>
-    <li><strong>Risk levels per shot</strong> with a "this may not look right" acknowledgment before a high-risk shot.</li>
-    <li><strong>AI avatars</strong> or a recurring face or mascot for the business.</li>
-    <li><strong>Quality choice</strong> (High or Medium, 720p or 1080p) with a credit count on the Make button.</li>
-    <li><strong>Trend triggers</strong> from weather, local trends and competitors, with a "Trend Alert" notification. The host's Competitors page could feed this.</li>
-    <li><strong>Trend scraping</strong> of popular posts for style.</li>
-    <li><strong>Engagement metrics</strong> for posted videos on the host's Analytics page (a table for this exists, unused).</li>
-    <li><strong>More platforms:</strong> Facebook Reels, TikTok, YouTube Shorts, LinkedIn video, Google Business.</li>
-    <li><strong>Learning from feedback:</strong> use ratings to tune model choice and directions. Today feedback only affects idea scoring.</li>
-    <li><strong>Human review service:</strong> an outsourced checker queue, possibly a swipe-style screen.</li>
-    <li><strong>Automatic model updates</strong> from public video benchmarks.</li>
-    <li><strong>Bias checks</strong> in the AI directions.</li>
-  </ol>
-  <hr class="end">
+  <h1 class="title">Decisions already made</h1>
+  <p class="lead">Apply these without asking. The owner can override any of them in the message that hands over this document.</p>
+  <table>
+    <thead><tr><th style="width:24%">Topic</th><th>Decision</th></tr></thead>
+    <tbody>
+      <tr><td>Scope</td><td>Marketing section only (A1). Messages tab untouched.</td></tr>
+      <tr><td>Platform</td><td>Videos post to Instagram Reels only. If a business has only Facebook connected, videos can be made and downloaded but not posted, and the Videos section says "Connect Instagram to post videos".</td></tr>
+      <tr><td>Pricing</td><td>No credits are charged for videos and there is no monthly limit. Cost is recorded per video and shown to staff only.</td></tr>
+      <tr><td>Library sources</td><td>Uploaded and From your website: yes. Made by Rample AI: never. Library videos are not used as input.</td></tr>
+      <tr><td>Weekly posts</td><td>Video is part of the existing Weekly posts card and settings. The video engine runs the video slots itself; the weekly planner never places another post in a video slot, and Weekly posts Pause pauses videos too.</td></tr>
+      <tr><td>Defaults for a business</td><td>Video automation Off until the owner chooses; 1 video a week when turned on; Review first is preselected.</td></tr>
+      <tr><td>Visual check</td><td>On for automatic videos; a warning on manual videos.</td></tr>
+      <tr><td>Voices and music</td><td>The 5 vetted voices, no voice cloning. Starter tracks, licensed tracks if configured, owner uploads (owner confirms rights), and AI-composed tracks.</td></tr>
+      <tr><td>Staff tools</td><td>Staff-only pages inside Marketing. If rample.ai has no staff role, allow the emails listed in <code>VIDEO_STAFF_EMAILS</code>.</td></tr>
+      <tr><td>Existing AI video in Marketing</td><td>Replaced by this pipeline. Videos made before stay in the Library untouched.</td></tr>
+      <tr><td>Test mode</td><td><code>PRE_PRODUCTION=false</code> in production; may be true in development.</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <!-- ============================== A9 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part A &middot; Section A9</div>
-  <h1 class="title">Open questions for the owner</h1>
-  <p class="lead">These need an answer before or during the integration. The source's current behaviour is given as the default.</p>
-  <table>
-    <thead><tr><th style="width:22%">Question</th><th style="width:45%">Detail</th><th>Default today</th></tr></thead>
-    <tbody>
-      <tr><td>1. Pricing</td><td>Are videos charged in Rample credits? How many per video? Does a plan include a monthly number? (The team's mockup showed about 130 credits for High quality 1080p.)</td><td>No charge, no limit; cost is recorded</td></tr>
-      <tr><td>2. Platforms at launch</td><td>Instagram Reels only, or also Facebook, LinkedIn, Google Business?</td><td>Instagram Reels only</td></tr>
-      <tr><td>3. Visual check</td><td>The 11/13 notes asked to remove it and rely on people reviewing. It catches warped faces, hands and text but costs AI calls and re-renders. Keep, make optional per business, or remove?</td><td>On for automatic videos; a warning for manual ones</td></tr>
-      <tr><td>4. Library sources</td><td>May videos use "From your website" photos? "Made by Rample AI" images?</td><td>Recommended: website yes, AI-made no</td></tr>
-      <tr><td>5. Weekly plan ownership</td><td>Does the host's weekly planner decide when a video is made, or does the video engine keep its own schedule?</td><td>Recommended: host planner decides</td></tr>
-      <tr><td>6. Defaults for new businesses</td><td>Automation Off, Review first or Auto-post? Videos per week?</td><td>Off until the owner chooses; 1 per week</td></tr>
-      <tr><td>7. Staff review</td><td>Who on the Rample team handles the Review queue, and how fast?</td><td>Not assigned</td></tr>
-      <tr><td>8. Provider accounts</td><td>Rample's own Higgsfield, Pika, ElevenLabs, Anthropic and Meta accounts, and who watches the balances.</td><td>BAXA test accounts</td></tr>
-      <tr><td>9. Voice</td><td>Which voices are offered? May a business clone its own voice?</td><td>5 vetted voices; no cloning</td></tr>
-      <tr><td>10. Music licensing</td><td>Keep the starter tracks, add licensed tracks, allow owner uploads (owner confirms rights)?</td><td>All three supported</td></tr>
-    </tbody>
-  </table>
-  <hr class="end">
+  <h1 class="title">Not in this release</h1>
+  <p class="lead">Ideas from the BAXA meeting notes (October to November 2026). None exist in the source. <strong>Do not build them as part of this integration.</strong></p>
+  <ol>
+    <li>Style sliders (professionalism, realism, virality, charm, humor).</li>
+    <li>Text-only videos for owners with few photos.</li>
+    <li>Using the owner's own Library video clips as scenes or motion references.</li>
+    <li>A filming checklist per ad cycle; "trendjacking".</li>
+    <li>Risk levels per shot with an acknowledgment before a high-risk shot.</li>
+    <li>AI avatars or a recurring face or mascot.</li>
+    <li>Quality choice (720p or 1080p) with a credit count.</li>
+    <li>Trend triggers from weather, local trends and competitors; trend scraping.</li>
+    <li>Engagement metrics for posted videos on the Analytics page.</li>
+    <li>More platforms: Facebook Reels, TikTok, YouTube Shorts, LinkedIn, Google Business.</li>
+    <li>Learning from feedback to tune model choice and directions.</li>
+    <li>An outsourced human review service; automatic model updates from benchmarks; bias checks.</li>
+  </ol>
 </section>
 
 <!-- ============================== A10 ============================== -->
@@ -389,15 +372,14 @@
     <li><strong>End card:</strong> the closing scene with logo and call to action.</li>
     <li><strong>Routing:</strong> choosing the video model for each scene.</li>
     <li><strong>Visual check:</strong> the AI review of raw clips before assembly.</li>
-    <li><strong>Technical check:</strong> the automatic check of the finished file (duration, streams, resolution, loudness).</li>
+    <li><strong>Technical check:</strong> the check of the finished file (duration, streams, resolution, loudness).</li>
     <li><strong>Final checks:</strong> the list in A6.6, run immediately before every post.</li>
     <li><strong>Policy approval:</strong> the automatic equivalent of the owner tapping Approve, valid until settings change.</li>
     <li><strong>Review first / Auto-post:</strong> automatic modes that wait for one-tap approval or post by themselves.</li>
     <li><strong>Steer:</strong> a time-boxed instruction for what automatic videos should talk about.</li>
     <li><strong>Details only:</strong> the default text mode, showing only verified business details on screen.</li>
-    <li><strong>Pre-production mode:</strong> a test mode that relaxes automation limits; off at launch.</li>
+    <li><strong>Tick:</strong> one pass of the background job runner that moves every video forward.</li>
   </ul>
-  <hr class="end">
 </section>
 
 </body>

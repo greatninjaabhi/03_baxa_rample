@@ -14,24 +14,28 @@
     background: radial-gradient(circle, rgba(242,107,42,0.42) 0%, rgba(242,107,42,0.12) 40%, rgba(22,27,46,0) 70%); }
   .glow2 { position: absolute; width: 560px; height: 560px; left: -240px; bottom: 40px; border-radius: 50%;
     background: radial-gradient(circle, rgba(79,125,243,0.30) 0%, rgba(79,125,243,0.08) 45%, rgba(22,27,46,0) 70%); }
-  .wrap { position: absolute; left: 67px; right: 243px; top: 0; bottom: 0; }
+  .wrap { position: absolute; left: 67px; right: 200px; top: 0; bottom: 0; }
   .logo { position: absolute; top: 66px; display: flex; align-items: flex-end; gap: 9px; font-family: "Inter Display", sans-serif; font-weight: 700; font-size: 19px; }
   .bars { display: flex; align-items: flex-end; gap: 3px; height: 26px; }
   .bars i { display: block; width: 7px; border-radius: 3px; background: #f26b2a; }
-  .main { position: absolute; top: 290px; left: 0; right: 0; }
+  .main { position: absolute; top: 236px; left: 0; right: 0; }
   .eyebrow { color: #f26b2a; font-weight: 700; font-size: 11.5px; letter-spacing: 0.2em; text-transform: uppercase; margin-bottom: 14px; }
   h1 { font-family: "Inter Display", sans-serif; font-size: 48px; line-height: 1.05; letter-spacing: -0.025em; margin: 0 0 18px; font-weight: 700; }
-  .sub { font-size: 16px; line-height: 1.5; color: #c9cfdf; max-width: 440px; margin: 0 0 26px; }
-  .parts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
-  .part { border: 1px solid #333c5c; background: rgba(31,38,64,0.85); border-radius: 10px; padding: 13px 14px; }
-  .part .k { display: inline-block; background: #f26b2a; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; padding: 2px 7px; border-radius: 4px; margin-bottom: 8px; }
-  .part b { display: block; font-family: "Inter Display", sans-serif; font-size: 16px; margin-bottom: 4px; }
-  .part span { font-size: 11px; color: #aeb6cc; line-height: 1.45; display: block; }
+  .sub { font-size: 16px; line-height: 1.5; color: #c9cfdf; max-width: 470px; margin: 0 0 22px; }
+  .prompt { border: 1px solid #f26b2a; background: rgba(242,107,42,0.08); border-radius: 10px; padding: 13px 15px; margin-bottom: 16px; }
+  .prompt .k { font-size: 10px; font-weight: 700; letter-spacing: 0.14em; color: #f26b2a; margin-bottom: 7px; }
+  .prompt code { display: block; font-family: "DejaVu Sans Mono", monospace; font-size: 11.5px; line-height: 1.55; color: #fff; }
+  .prompt span { display: block; font-size: 10.5px; color: #aeb6cc; margin-top: 7px; line-height: 1.45; }
+  .parts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .part { border: 1px solid #333c5c; background: rgba(31,38,64,0.85); border-radius: 10px; padding: 12px 14px; }
+  .part .k { display: inline-block; background: #f26b2a; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; padding: 2px 7px; border-radius: 4px; margin-bottom: 7px; }
+  .part b { display: block; font-family: "Inter Display", sans-serif; font-size: 15px; margin-bottom: 4px; }
+  .part span { font-size: 10.5px; color: #aeb6cc; line-height: 1.45; display: block; }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  .stat { border: 1px solid #333c5c; background: rgba(31,38,64,0.85); border-radius: 10px; padding: 11px 11px 12px; }
-  .stat b { display: block; font-family: "Inter Display", sans-serif; font-size: 25px; line-height: 1.1; margin-bottom: 5px; }
+  .stat { border: 1px solid #333c5c; background: rgba(31,38,64,0.85); border-radius: 10px; padding: 10px 11px 11px; }
+  .stat b { display: block; font-family: "Inter Display", sans-serif; font-size: 23px; line-height: 1.1; margin-bottom: 5px; }
   .stat span { font-size: 9.5px; color: #aeb6cc; line-height: 1.4; display: block; }
-  .foot { position: absolute; left: 0; right: 0; top: 768px; border-top: 1px solid #39425f; padding-top: 14px; display: flex; justify-content: space-between; font-size: 11px; }
+  .foot { position: absolute; left: 0; right: 0; top: 800px; border-top: 1px solid #39425f; padding-top: 14px; display: flex; justify-content: space-between; font-size: 11px; }
   .foot b { display: block; font-size: 11.5px; }
   .foot span { color: #aeb6cc; }
   .foot .r { text-align: right; }
@@ -42,12 +46,17 @@
   <div class="wrap">
     <div class="logo"><div class="bars"><i style="height:14px"></i><i style="height:20px"></i><i style="height:26px"></i></div>Rample.ai</div>
     <div class="main">
-      <div class="eyebrow">Version 2 &middot; PRD and Integration Guide</div>
+      <div class="eyebrow">Version 3 &middot; PRD and Claude Code integration spec</div>
       <h1>Rample Video Studio</h1>
-      <p class="sub">The AI video pipeline for the Rample.ai Marketing tab: from a business's own photos to a posted Instagram Reel, made by hand or every week on autopilot.</p>
+      <p class="sub">The AI video pipeline for the Marketing section of rample.ai: from a business's own photos to a posted Instagram Reel, made by hand or every week on autopilot.</p>
+      <div class="prompt">
+        <div class="k">TO INTEGRATE, OPEN CLAUDE CODE IN THE RAMPLE.AI CODEBASE AND SAY</div>
+        <code>Read Rample_Video_Studio_PRD.pdf and integrate the AI video pipeline into the Marketing section, following Part B.</code>
+        <span>Claude Code does the rest. It changes nothing outside Marketing (the "Posts" item in the left sidebar).</span>
+      </div>
       <div class="parts">
-        <div class="part"><div class="k">PART A</div><b>Product Requirements</b><span>What the product does, for whom, and the rules it must keep. For the owner and product decisions.</span></div>
-        <div class="part"><div class="k">PART B</div><b>Integration Guide</b><span>How to run the source and move it into the rample.ai codebase. For the developer doing the work.</span></div>
+        <div class="part"><div class="k">PART A</div><b>Product Requirements</b><span>What the video feature does inside Marketing, and the rules it must keep.</span></div>
+        <div class="part"><div class="k">PART B</div><b>Integration Spec</b><span>Step-by-step instructions Claude Code follows to build it into rample.ai.</span></div>
       </div>
       <div class="stats">
         <div class="stat"><b>4</b><span>top AI video models, picked per scene</span></div>

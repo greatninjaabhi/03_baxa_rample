@@ -28,14 +28,14 @@ const dividers = {
   A: {
     TAG: "PART A",
     TITLE: "Product Requirements Document",
-    TEXT: "What Rample Video Studio does, who it is for, the rules it must keep, and the decisions still open. Written in product terms, without code.",
-    WHO: "<b>For:</b> the Rample.ai owner, product leads, and anyone deciding scope, pricing or launch.",
+    TEXT: "What the AI video feature does inside the rample.ai Marketing section, the rules it must keep, and the decisions already made.",
+    WHO: "<b>For:</b> the Rample.ai owner, and Claude Code as the definition of done.",
   },
   B: {
     TAG: "PART B",
-    TITLE: "Integration Guide",
-    TEXT: "How to run the source, how it is built, and how to move it into the rample.ai codebase phase by phase, with acceptance checks at each step.",
-    WHO: "<b>For:</b> a developer comfortable with TypeScript, Node, SQL and git who has not worked in this codebase before.",
+    TITLE: "Integration Spec for Claude Code",
+    TEXT: "Step-by-step instructions to move the pipeline from the source repository into rample.ai's Marketing section, with scope rules and acceptance checks for every phase.",
+    WHO: "<b>For:</b> Claude Code, working in the rample.ai codebase. Start with B1.",
   },
 };
 
@@ -62,14 +62,14 @@ async function render(file, name, opts = {}) {
 
 const parts = [];
 parts.push(await render(path.join(here, "cover.html"), "0-cover.pdf"));
-parts.push(await render(path.join(here, "front.html"), "1-front.pdf", { header: header("PRD and Integration Guide"), footer: footer("Front matter &middot; ") }));
+parts.push(await render(path.join(here, "front.html"), "1-front.pdf", { header: header("PRD and Integration Spec"), footer: footer("Start here &middot; ") }));
 for (const key of ["A", "B"]) {
   const tpl = fs.readFileSync(path.join(here, "divider.html"), "utf8").replace(/\{\{(\w+)\}\}/g, (_, k) => dividers[key][k]);
   const file = path.join(here, `.divider-${key}.html`);
   fs.writeFileSync(file, tpl);
   parts.push(await render(file, `${key}-0-divider.pdf`));
   fs.unlinkSync(file);
-  const label = key === "A" ? "Part A &middot; Product Requirements" : "Part B &middot; Integration Guide";
+  const label = key === "A" ? "Part A &middot; Product Requirements" : "Part B &middot; Integration Spec";
   parts.push(await render(path.join(here, `part-${key.toLowerCase()}.html`), `${key}-1-body.pdf`, { header: header(label), footer: footer(`Part ${key} &middot; `) }));
 }
 await browser.close();

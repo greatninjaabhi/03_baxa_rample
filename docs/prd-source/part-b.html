@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Part B: Integration Guide</title>
+<title>Part B: Integration Spec for Claude Code</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -10,559 +10,383 @@
 <!-- ============================== B1 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B1</div>
-  <h1 class="title">Before you start</h1>
-  <p class="lead">This guide takes you from a fresh clone of the source to the video feature running inside rample.ai. It assumes you are comfortable with TypeScript and Node, SQL and migrations, git, environment variables and reading other people's code. It does not assume you know Next.js internals, FFmpeg or any of the AI providers; where those matter, the guide explains what you need.</p>
+  <h1 class="title">Ground rules</h1>
+  <p class="lead">You are Claude Code, working in the rample.ai codebase. Your task: move the working, tested AI video pipeline from the source repository into rample.ai's Marketing section, as specified in Part A. Follow this part in order.</p>
 
-  <h2>What you need</h2>
+  <h2>B1.1 Scope: what you may change</h2>
   <table class="plain">
-    <thead><tr><th style="width:28%">Item</th><th>Notes</th></tr></thead>
+    <thead><tr><th style="width:34%">Allowed</th><th>Notes</th></tr></thead>
     <tbody>
-      <tr><td><strong>Both codebases</strong></td><td>The host (rample.ai) and the source (<code>03_baxa_rample</code>), cloned side by side. All paths in this part are relative to the source root.</td></tr>
-      <tr><td><strong>Node 22+ and npm</strong></td><td>The source uses ES modules, Next.js 15, React 19, TypeScript 5.9, Zod 4 and Vitest.</td></tr>
-      <tr><td><strong>FFmpeg and ffprobe</strong></td><td>On your PATH for local work. In production the source uses the static binary from <code>@ffmpeg-installer/ffmpeg</code>.</td></tr>
-      <tr><td><strong>Postgres</strong></td><td>Optional locally (an embedded PGlite database is used when <code>DATABASE_URL</code> is empty). Needed for staging and production.</td></tr>
-      <tr><td><strong>Provider keys</strong></td><td>Anthropic, Higgsfield and/or Pika, ElevenLabs, a Meta app for Instagram, and Resend for email. See B10. Ask the owner which accounts to use (A9, question 8).</td></tr>
-      <tr><td><strong>A test Instagram account</strong></td><td>A professional (Business or Creator) account you can post to.</td></tr>
+      <tr><td><strong>New engine module</strong></td><td>One new folder for the video engine (for example <code>lib/video/</code> or the host's equivalent). All engine code lives there.</td></tr>
+      <tr><td><strong>Marketing UI</strong></td><td>New pages and components under the host's Marketing routes (<code>/dashboard/marketing/...</code>), and edits to the existing Posts and Library tab files to add what A5 describes.</td></tr>
+      <tr><td><strong>New tables</strong></td><td>Migrations that create tables prefixed <code>video_</code>. Never alter, rename or drop an existing host table or column.</td></tr>
+      <tr><td><strong>New server routes</strong></td><td>Namespaced for video (for example <code>/api/marketing/video/...</code>, following host conventions).</td></tr>
+      <tr><td><strong>Background job</strong></td><td>Registering the video tick (B6) with the host's queue, worker or cron.</td></tr>
+      <tr><td><strong>Config</strong></td><td>Adding the variable names from B2 to the host's env example and config loader.</td></tr>
+      <tr><td><strong>Dependencies</strong></td><td>Only what the engine needs: <code>@anthropic-ai/sdk</code>, <code>@ffmpeg-installer/ffmpeg</code> (if the host has no FFmpeg) and <code>zod</code>. Reuse versions the host already has.</td></tr>
+      <tr><td><strong>Notes file</strong></td><td><code>docs/video-integration-notes.md</code>: your survey results, mappings and decisions.</td></tr>
     </tbody>
   </table>
 
-  <div class="box warn">
-    <div class="box-title">Rendering spends real money</div>
-    <p>There is no mock video mode in the app: every scene is a real render on Higgsfield or Pika, and there is <strong>no spend cap</strong>. A 15 second video costs roughly $0.75 to $1.90 in video credits. Use the test suite (which has a fake provider) for development, and keep provider balances small on test accounts.</p>
-  </div>
+  <h2>B1.2 Scope: what you must not change</h2>
+  <ul>
+    <li>Any page outside Marketing: Home, Inbox, People, Scheduling, Money, Website, Services &amp; pricing, Analytics, Competitors, Settings, Help.</li>
+    <li>The Marketing &gt; Messages tab.</li>
+    <li>The top bar (search, + New, Ask Rample AI, notifications bell, account menu), the sidebar, global layout, navigation, auth and login.</li>
+    <li>How weekly text and image posts are written and posted today. You add video to Weekly posts; you do not change the rest.</li>
+    <li>Shared host components and services. If one needs to behave differently, wrap it in the video module instead of editing it.</li>
+  </ul>
+  <p>Reading host data and calling host services through their existing interfaces is expected: business profile, services and prices, Library items, storage, connected social accounts, notifications, email, sessions, jobs.</p>
 
-  <h2>How to work through this guide</h2>
+  <h2>B1.3 How to work</h2>
   <ol>
-    <li><strong>Run the source</strong> (B2) and make one video, so you have seen every screen in Part A working.</li>
-    <li><strong>Read the code tour</strong> (B3, B4). The important split is <code>src/lib/core/</code> (pure rules, copy as is) versus <code>src/lib/server/</code> (talks to the database, storage and providers, needs adapting).</li>
-    <li><strong>Survey the host</strong> and fill in the seams table (B6): language, framework, database and ORM, job or queue system, file storage, auth and tenancy, and how it stores business details, the Library, social connections, notifications and the weekly posts plan.</li>
-    <li><strong>Choose an approach</strong> (B5) and confirm it, with the seams table and the open questions in A9, with the owner before writing code.</li>
-    <li><strong>Port in phases</strong> (B9). Each phase ends with acceptance checks. Do not start automation before manual videos work end to end.</li>
+    <li><strong>The source code is the specification.</strong> Where this document and the source disagree, the source wins. Port logic; do not rewrite it from the description.</li>
+    <li><strong>Copy <code>src/lib/core/</code> unchanged</strong> with its tests, and the prompts in <code>src/lib/server/ai/prompts.ts</code> unchanged. Adapt only code that touches the database, storage, auth, social accounts, notifications or jobs.</li>
+    <li><strong>Work in the phases of B11.</strong> Each ends with its checks passing. Commit after each phase on a branch named <code>video-pipeline</code>.</li>
+    <li><strong>Build UI with host components</strong>, styles and wording. Use the source pages only as references for behaviour and copy.</li>
+    <li><strong>Decide, do not ask,</strong> except for the blockers in B1.4. Use A8 for product questions and the smallest change for technical ones. Record every decision in the notes file.</li>
+    <li><strong>Never spend credits in tests.</strong> Use the fake provider (<code>tests/support/fake-provider.ts</code>). Real renders happen only in the acceptance checks of phases 3 and 4, one video at a time (about $1 to $2 each).</li>
+    <li><strong>Never commit secrets.</strong></li>
   </ol>
 
-  <div class="box tip">
-    <div class="box-title">Three rules for the whole port</div>
-    <ul>
-      <li><strong>Keep the rules in A6.</strong> They are the product, and the tests protect them. Port the tests with the code.</li>
-      <li><strong>Reuse the host's UI system.</strong> Do not copy the source's pages, CSS, navigation or login; rebuild screens with host components following A5 and B8.</li>
-      <li><strong>Never commit secrets.</strong> Keys go in the host's secret store.</li>
-    </ul>
-  </div>
-  <hr class="end">
+  <h2>B1.4 Stop and ask the owner only if</h2>
+  <ul>
+    <li>You cannot read the source repository (B3).</li>
+    <li>A required key in B2 is missing from the environment when a phase needs it.</li>
+    <li>rample.ai has no Marketing section with Posts and Library tabs, or no Library of business photos.</li>
+    <li>No machine in the host's setup can run FFmpeg or a 2-minute background step, and none can be added inside the allowed scope.</li>
+    <li>Completing a requirement would require changing something listed in B1.2.</li>
+  </ul>
+  <p>When you finish, report to the owner as described in B12.</p>
 </section>
 
 <!-- ============================== B2 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B2</div>
-  <h1 class="title">Run the source locally</h1>
-
-  <h2>Install and start</h2>
-<pre><code>git clone &lt;source repo URL&gt; 03_baxa_rample
-cd 03_baxa_rample
-npm install
-cp .env.example .env.local      <span class="c"># then fill in the keys you have (see below)</span>
-npm run dev                     <span class="c"># http://localhost:3000</span></code></pre>
-  <p>Sign in as <code>test@rample.ai</code> with password <code>baxatest</code> (set in <code>src/lib/server/accounts.ts</code>; override with <code>ACCOUNT_EMAIL</code> and <code>ACCOUNT_PASSWORD</code>). The account is created on first login. There is no sign-up: the source is a single-account app.</p>
-  <p>On first start the app creates an embedded database in <code>./data/pglite</code>, applies every migration in <code>db/migrations/</code>, and stores files in <code>./data/storage</code>. Delete <code>./data</code> to start over.</p>
-
-  <h2>What works without keys</h2>
+  <h1 class="title">API keys</h1>
+  <p class="lead">The owner has these keys and knows how to add them. Read them from the host's environment under these names, or map the host's existing names in the engine's config adapter.</p>
   <table>
-    <thead><tr><th style="width:22%">Missing key</th><th>What happens locally</th></tr></thead>
+    <thead><tr><th style="width:34%">Variable</th><th style="width:16%">Required</th><th>Used for</th></tr></thead>
     <tbody>
-      <tr><td><code>DATABASE_URL</code></td><td>Embedded PGlite in <code>PGLITE_DIR</code>.</td></tr>
-      <tr><td>Supabase keys</td><td>Files are stored on local disk in <code>STORAGE_DIR</code>.</td></tr>
-      <tr><td><code>ANTHROPIC_API_KEY</code></td><td>A deterministic stand-in (<code>src/lib/server/ai/mock.ts</code>) writes briefs, storyboards, tags and routing. Good for clicking through; not for judging quality.</td></tr>
-      <tr><td><code>HIGGSFIELD_API_KEY</code>, <code>PIKA_API_KEY</code></td><td>Planning works; rendering cannot start (models without a key are left out of routing).</td></tr>
-      <tr><td><code>ELEVENLABS_API_KEY</code></td><td>The built-in FFmpeg <code>flite</code> voice is used if your FFmpeg has it; otherwise voice is marked failed.</td></tr>
-      <tr><td>Instagram keys</td><td>A demo connection (<code>/marketing/connect-mock</code>); nothing is posted.</td></tr>
-      <tr><td><code>RESEND_API_KEY</code></td><td>In-app notifications only; emails are skipped.</td></tr>
+      <tr><td><code>ANTHROPIC_API_KEY</code></td><td>Yes</td><td>Claude: photo tags, ideas, briefs, storyboards, model picks, edits, visual check. Optional <code>CLAUDE_MODEL</code>, default <code>claude-opus-5-5</code>.</td></tr>
+      <tr><td><code>HIGGSFIELD_API_KEY</code></td><td>Yes</td><td>Kling 4.0, Seedance 2.5, Wan 3.0 Prime. Format <code>KEY_ID:KEY_SECRET</code>.</td></tr>
+      <tr><td><code>PIKA_API_KEY</code></td><td>Yes</td><td>Gemini Omni 1.2 Flash and AI-composed music.</td></tr>
+      <tr><td><code>ELEVENLABS_API_KEY</code></td><td>Yes</td><td>Voiceovers. Optional <code>ELEVENLABS_VOICE_ID</code>, <code>ELEVENLABS_MODEL_ID</code>.</td></tr>
+      <tr><td>Instagram</td><td>Existing</td><td>Use rample.ai's existing Instagram connection and Meta app. It needs the content publishing permission (<code>instagram_business_content_publish</code>) to post Reels.</td></tr>
+      <tr><td><code>SHOTSTACK_API_KEY</code>, <code>MUSIC_TRACKS</code></td><td>No</td><td>Cloud assembly instead of FFmpeg; licensed music tracks.</td></tr>
     </tbody>
   </table>
-
-  <h2>Make your first video</h2>
-  <ol>
-    <li>Fill in <strong>My business</strong> (<code>/profile</code>): at least services with prices and an address.</li>
-    <li>Upload at least 6 photos covering 4 areas on <strong>Photos</strong> (<code>/onboarding</code>) and tick rights and consent. Wait for tagging to finish.</li>
-    <li>Open <strong>Make a video</strong> (<code>/create</code>), choose <strong>Show me the plan first</strong>, review the plan, and approve. With a provider key set, this spends credits.</li>
-    <li>Watch the progress screen; the in-process job loop moves it forward every 4 seconds.</li>
-  </ol>
-
-  <h2>Checks you can run</h2>
-<pre><code>npm test             <span class="c"># 187 Vitest cases; fake video provider, no credits spent</span>
-npm run typecheck    <span class="c"># tsc --noEmit</span>
-npm run build        <span class="c"># production Next.js build</span></code></pre>
-  <hr class="end">
+  <p>Settings that are not keys: <code>PRE_PRODUCTION=false</code> in production; <code>VISUAL_QA</code> unset (on); <code>VIDEO_STAFF_EMAILS</code> only if the host has no staff role. Storage, database, email and encryption use rample.ai's own configuration.</p>
 </section>
 
 <!-- ============================== B3 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B3</div>
-  <h1 class="title">How the code is organized</h1>
-
-<pre><code>src/
-  lib/core/          <span class="c"># pure TypeScript rules: no DB, network or framework. Copy as is.</span>
-  lib/server/        <span class="c"># everything with side effects</span>
-    db.ts            <span class="c"># q / one / maybe / tx over pg or PGlite; runs migrations on startup</span>
-    repo.ts          <span class="c"># read helpers: getBusiness, getAssets, validPromotions, liveConnection...</span>
-    auth.ts, accounts.ts   <span class="c"># single-account sessions (replace with host auth)</span>
-    storage.ts       <span class="c"># put / read / signed URLs / public links (local or Supabase)</span>
-    ai/              <span class="c"># Claude calls (index.ts), prompts (prompts.ts), offline stand-in (mock.ts)</span>
-    providers/       <span class="c"># video model adapter driven by model_registry.request_config</span>
-    pipeline/        <span class="c"># storyboard, render, qa, assemble, publish, automation, concepts, editor...</span>
-    media/           <span class="c"># FFmpeg wrapper and the assembly graph</span>
-    voice/, music.ts <span class="c"># ElevenLabs + built-in voice; music library and AI composition</span>
-    social/          <span class="c"># Instagram publish adapter</span>
-    email/           <span class="c"># Resend</span>
-    jobs.ts, drive.ts      <span class="c"># the background "tick" and the post-approval drive chain</span>
-    usage.ts, rate-limit.ts, crypto.ts, audit.ts
-  app/               <span class="c"># Next.js pages and API routes (replace with host UI)</span>
-    actions.ts       <span class="c"># every server action the UI calls</span>
-    api/do/[name]    <span class="c"># runs an action from a plain fetch (same-origin checked)</span>
-    api/cron/*       <span class="c"># tick, drive and kick endpoints</span>
-    api/media/*      <span class="c"># signed media links; redirects to storage</span>
-  components/        <span class="c"># React components (reference only)</span>
-db/migrations/       <span class="c"># 0001 to 0022 (there is no 0004)</span>
-assets/fonts, assets/music   <span class="c"># caption fonts and starter tracks, with licenses</span>
-tests/, scripts/     <span class="c"># Vitest suite; worker, migrate and live test harnesses</span></code></pre>
-
-  <h2>How a request flows</h2>
-  <ol>
-    <li>Pages are React server components that call <code>requireUser()</code> and read through <code>repo.ts</code> and pipeline helpers.</li>
-    <li>Forms post to <code>/api/do/[name]</code>, which checks the Origin header and calls the matching <code>*Action</code> export in <code>src/app/actions.ts</code>. (A plain fetch avoids React transitions holding up the rest of the UI.)</li>
-    <li>Actions call pipeline functions (for example <code>generateStoryboard</code>, <code>approveVersion</code>, <code>applyPendingEdit</code>). Anything slow, such as rendering, assembly or posting, is written to a table and picked up by the background tick (B4).</li>
-  </ol>
-
-  <h2>Conventions worth knowing</h2>
-  <ul>
-    <li><strong>Plain SQL.</strong> No ORM. Queries use <code>q</code>, <code>one</code> and <code>maybe</code> with positional parameters. Every query on business data filters by <code>business_id</code>.</li>
-    <li><strong>AI as data, not tools.</strong> <code>ai/index.ts</code> sends prompts and parses JSON validated by Zod schemas in <code>core/schemas.ts</code>. Claude never calls providers or posts.</li>
-    <li><strong>Providers as configuration.</strong> A model's submit, poll and cancel calls are JSON templates in <code>model_registry.request_config</code>. Adding a model is a migration, not code.</li>
-    <li><strong>Errors.</strong> <code>UserError</code> messages are safe to show; everything else is logged and replaced with a plain message.</li>
-  </ul>
-
-  <h2>External services</h2>
-  <table>
-    <thead><tr><th style="width:17%">Service</th><th style="width:27%">Used for</th><th style="width:26%">Keys</th><th>Notes</th></tr></thead>
-    <tbody>
-      <tr><td>Anthropic Claude</td><td>Tagging, briefs, storyboards, routing, captions, edits, idea tie-breaks, visual check</td><td><code>ANTHROPIC_API_KEY</code>, optional <code>CLAUDE_MODEL</code></td><td>Default model <code>claude-opus-5-5</code></td></tr>
-      <tr><td>Higgsfield</td><td>Kling 4.0, Seedance 2.5, Wan 3.0 Prime</td><td><code>HIGGSFIELD_API_KEY</code> as <code>KEY_ID:KEY_SECRET</code></td><td>Prepaid; out of credits shows up as a failed job, not a refused request</td></tr>
-      <tr><td>Pika</td><td>Gemini Omni 1.2 Flash; AI music</td><td><code>PIKA_API_KEY</code></td><td>Prepaid. Not a backup for Higgsfield models</td></tr>
-      <tr><td>ElevenLabs</td><td>Voiceover</td><td><code>ELEVENLABS_API_KEY</code>, optional voice and model IDs</td><td>Default model <code>eleven_multilingual_v2</code></td></tr>
-      <tr><td>Meta (Instagram)</td><td>Posting Reels</td><td><code>INSTAGRAM_APP_ID</code>, <code>INSTAGRAM_APP_SECRET</code></td><td>Redirect URI <code>${APP_URL}/api/instagram/callback</code>. In the host, reuse its existing connection</td></tr>
-      <tr><td>Resend</td><td>Email alerts</td><td><code>RESEND_API_KEY</code>, <code>EMAIL_FROM</code></td><td>Replace with the host's email system</td></tr>
-      <tr><td>Supabase</td><td>Postgres and private storage</td><td><code>DATABASE_URL</code>, <code>SUPABASE_URL</code>, <code>SUPABASE_SERVICE_ROLE_KEY</code>, <code>SUPABASE_BUCKET</code></td><td>Replace with the host's database and storage</td></tr>
-      <tr><td>Shotstack</td><td>Optional cloud assembly</td><td><code>SHOTSTACK_API_KEY</code></td><td>FFmpeg is used when absent</td></tr>
-    </tbody>
-  </table>
-  <hr class="end">
+  <h1 class="title">Get the source and see it pass</h1>
+<pre><code>git clone https://github.com/greatninjaabhi/03_baxa_rample ../03_baxa_rample
+cd ../03_baxa_rample
+git log --oneline -1          <span class="c"># main; this document was written against 71a4bf0</span>
+npm ci
+npm test                      <span class="c"># expect 16 files, 187 tests passing (about 9 minutes)</span></code></pre>
+  <p>The repository is private. If the clone fails, stop and ask the owner for access (B1.4). Tests use an in-memory PGlite database and the fake video provider, so they need no keys and spend nothing. Do not run the source app with real provider keys: every render spends money.</p>
+  <p>Read these first, in this order: <code>README.md</code>, <code>src/lib/core/vocab.ts</code>, <code>src/lib/server/jobs.ts</code>, <code>src/lib/server/repo.ts</code>, <code>src/lib/server/storage.ts</code>, <code>src/app/actions.ts</code>, then the pipeline files in B14.</p>
 </section>
 
 <!-- ============================== B4 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B4</div>
-  <h1 class="title">The pipeline and background jobs</h1>
+  <h1 class="title">Survey the host</h1>
+  <p class="lead">Before writing code, find each item below in rample.ai and record it in <code>docs/video-integration-notes.md</code>. The answers decide B7 and fill the adapter table in B8.</p>
+  <table class="plain">
+    <thead><tr><th style="width:30%">Find</th><th>Specifically</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Stack</strong></td><td>Language and framework of the server; runtime (Node version, serverless or long-running); test runner; lint and typecheck commands.</td></tr>
+      <tr><td><strong>Marketing routes</strong></td><td>The files behind <code>/dashboard/marketing/posts</code>, <code>/messages</code> and <code>/library</code>; how tabs are declared; the components used for cards, buttons, chips, settings panels and empty states.</td></tr>
+      <tr><td><strong>Database</strong></td><td>Engine (Postgres expected), migration tool, ORM or query layer, id types.</td></tr>
+      <tr><td><strong>Tenancy and auth</strong></td><td>The business or account id; how a request gets the current user and business; whether a staff or admin role exists.</td></tr>
+      <tr><td><strong>Business data</strong></td><td>Where name, type, services and prices, address, phone, hours, booking link, logo, brand colors, time zone and tone are stored (Services &amp; pricing, Website, Settings).</td></tr>
+      <tr><td><strong>Library</strong></td><td>The item model: type (image, video, logo, document), source (Uploaded, Made by Rample AI, From your website), file location, dimensions, categories, pins; how items are created and listed; what "Generate" does today.</td></tr>
+      <tr><td><strong>Storage</strong></td><td>How files are written and read; signed URLs; how to make a short-lived public URL a third party can fetch.</td></tr>
+      <tr><td><strong>Social accounts</strong></td><td>Where Instagram tokens and account ids are stored; token refresh; how Weekly posts publishes today.</td></tr>
+      <tr><td><strong>Weekly posts</strong></td><td>How the planner picks slots and writes the week; Pause; Settings; Coming up; Needs you; Posted; "Make this week's posts anyway".</td></tr>
+      <tr><td><strong>Notifications</strong></td><td>The service that adds items to the bell and sends email; per-user preferences.</td></tr>
+      <tr><td><strong>Background work</strong></td><td>Queue, worker or cron; maximum run time per job; whether FFmpeg is available or can be bundled.</td></tr>
+      <tr><td><strong>Existing AI video</strong></td><td>Search for video generation already in Marketing (for example "Made by Rample AI" videos, Generate, any video provider calls). That code path is what this pipeline replaces.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============================== B5 ============================== -->
+<section class="chapter">
+  <div class="eyebrow">Part B &middot; Section B5</div>
+  <h1 class="title">Source code map</h1>
+<pre><code>src/lib/core/          <span class="c"># pure TypeScript rules: no DB, network or framework. COPY UNCHANGED.</span>
+src/lib/server/
+  db.ts                <span class="c"># q / one / maybe / tx over pg or PGlite; runs migrations on startup  -&gt; ADAPT</span>
+  repo.ts              <span class="c"># reads: getBusiness, getAssets, validPromotions, liveConnection...   -&gt; ADAPT</span>
+  auth.ts, accounts.ts <span class="c"># single-account sessions                                          -&gt; REPLACE (host auth)</span>
+  storage.ts           <span class="c"># put / read / signed URLs / public links                          -&gt; ADAPT</span>
+  ai/                  <span class="c"># Claude calls (index.ts), prompts (prompts.ts), offline mock      -&gt; COPY</span>
+  providers/           <span class="c"># video model adapter driven by model_registry.request_config      -&gt; COPY</span>
+  pipeline/            <span class="c"># storyboard, render, qa, assemble, publish, automation, concepts,</span>
+                       <span class="c"># editor, notify, status, review, registry, calendar, feedback     -&gt; COPY, fix imports</span>
+  media/               <span class="c"># FFmpeg wrapper and the assembly graph                            -&gt; COPY</span>
+  voice/, music.ts     <span class="c"># ElevenLabs and built-in voice; music library and AI composition  -&gt; COPY</span>
+  social/instagram.ts  <span class="c"># PublishAdapter for Instagram                                    -&gt; ADAPT (host tokens)</span>
+  email/               <span class="c"># Resend                                                          -&gt; REPLACE (host email)</span>
+  jobs.ts              <span class="c"># the tick                                                         -&gt; COPY, schedule in host</span>
+  drive.ts             <span class="c"># Vercel-only drive chain                                         -&gt; usually DROP (B6)</span>
+  usage.ts, crypto.ts, audit.ts, rate-limit.ts, config.ts       <span class="c"># -&gt; COPY or map to host</span>
+src/app/actions.ts     <span class="c"># every user action; the list of server operations your UI needs</span>
+src/app/**/page.tsx    <span class="c"># reference screens only; rebuild with host components</span>
+src/components/*.tsx   <span class="c"># reference components (CaptionDesigner, AskRample, VoicePicker...)</span>
+db/migrations/         <span class="c"># 0001 to 0022 (no 0004): the schema and the model registry seed</span>
+assets/fonts, assets/music   <span class="c"># caption fonts and starter tracks, with licenses: COPY</span>
+tests/                 <span class="c"># 16 Vitest files; tests/support/fake-provider.ts</span></code></pre>
+  <h2>Conventions</h2>
+  <ul>
+    <li><strong>Plain SQL</strong> with positional parameters through <code>q</code>, <code>one</code>, <code>maybe</code>, <code>tx</code>. Every query on business data filters by <code>business_id</code>; keep that everywhere.</li>
+    <li><strong>AI as data, not tools.</strong> Claude returns JSON validated by Zod schemas in <code>core/schemas.ts</code>. It never calls providers or posts.</li>
+    <li><strong>Providers as configuration.</strong> Each model's submit, poll and cancel calls are JSON templates in <code>model_registry.request_config</code>.</li>
+    <li><strong>Errors.</strong> <code>UserError</code> messages are safe to show; everything else is logged and replaced with a plain message.</li>
+    <li><strong>Slow work goes through the tick.</strong> Actions write rows; the tick renders, assembles and posts.</li>
+  </ul>
+</section>
+
+<!-- ============================== B6 ============================== -->
+<section class="chapter">
+  <div class="eyebrow">Part B &middot; Section B6</div>
+  <h1 class="title">The pipeline and the background tick</h1>
 
   <div class="steps">
-    <div class="step input"><b><span class="n">01</span>Inputs</b><span class="d">Business facts, Library photos, calendar and deals</span></div>
-    <div class="step"><b><span class="n">02</span>Idea</b><span class="d">One-liner, Suggest ideas, or the weekly automatic pick (<code>concepts.ts</code>)</span></div>
-    <div class="step"><b><span class="n">03</span>Brief</b><span class="d">Goal, audience, offer, hook, call to action; fact-checked (<code>storyboard.ts</code>)</span></div>
-    <div class="step"><b><span class="n">04</span>Storyboard</b><span class="d">Scenes, voiceover, text, caption; validated (<code>core/storyboard-rules.ts</code>)</span></div>
-    <div class="step"><b><span class="n">05</span>Routing</b><span class="d">Claude picks a model per scene; code enforces limits (<code>core/router-rules.ts</code>)</span></div>
-    <div class="step gate"><b><span class="n">06</span>Approval</b><span class="d">Owner taps Approve, or a policy approval in automatic mode</span></div>
-    <div class="step media"><b><span class="n">07</span>Render</b><span class="d">One job per scene; fallbacks, timeouts, out-of-credits (<code>render.ts</code>)</span></div>
-    <div class="step media"><b><span class="n">08</span>Visual check</b><span class="d">Claude vision on raw clips; re-render a bad scene (<code>qa.ts</code>)</span></div>
+    <div class="step input"><b><span class="n">01</span>Inputs</b><span class="d">Business data, Library photos, calendar, deals</span></div>
+    <div class="step"><b><span class="n">02</span>Idea</b><span class="d">One-liner, Suggest a topic, or the weekly pick (<code>concepts.ts</code>)</span></div>
+    <div class="step"><b><span class="n">03</span>Brief</b><span class="d">Fact-checked goal, offer, hook, call to action (<code>storyboard.ts</code>)</span></div>
+    <div class="step"><b><span class="n">04</span>Storyboard</b><span class="d">Validated by <code>core/storyboard-rules.ts</code></span></div>
+    <div class="step"><b><span class="n">05</span>Routing</b><span class="d">Model per scene; limits in <code>core/router-rules.ts</code></span></div>
+    <div class="step gate"><b><span class="n">06</span>Approval</b><span class="d">Owner, or a policy approval in automatic mode</span></div>
+    <div class="step media"><b><span class="n">07</span>Render</b><span class="d">Jobs, fallbacks, timeouts, out of credits (<code>render.ts</code>)</span></div>
+    <div class="step media"><b><span class="n">08</span>Visual check</b><span class="d">Claude vision on raw clips (<code>qa.ts</code>)</span></div>
     <div class="step media"><b><span class="n">09</span>Voice and music</b><span class="d"><code>voice/</code>, <code>music.ts</code></span></div>
-    <div class="step media"><b><span class="n">10</span>Assembly</b><span class="d">FFmpeg to 1080&times;1920 MP4, then the technical check (<code>assemble.ts</code>, <code>media/assembly.ts</code>)</span></div>
-    <div class="step gate"><b><span class="n">11</span>Deliver</b><span class="d">Hold for the owner, Review first, or queue for Auto-post (<code>deliver</code>)</span></div>
-    <div class="step post"><b><span class="n">12</span>Publish</b><span class="d">Final checks, then the Instagram Reel with the AI label (<code>publish.ts</code>)</span></div>
+    <div class="step media"><b><span class="n">10</span>Assembly</b><span class="d">FFmpeg MP4 and technical check (<code>assemble.ts</code>)</span></div>
+    <div class="step gate"><b><span class="n">11</span>Deliver</b><span class="d">Hold, Review first, or Auto-post queue (<code>deliver</code>)</span></div>
+    <div class="step post"><b><span class="n">12</span>Publish</b><span class="d">Final checks, then the Reel (<code>publish.ts</code>)</span></div>
   </div>
   <div class="legend"><i style="background:#4f7df3"></i>Claude writes and decides <i style="background:#f26b2a"></i>Approval gates <i style="background:#2fbf86"></i>Media production <i style="background:#161b2e"></i>Posting</div>
 
   <h2>Status fields</h2>
   <ul>
     <li><code>projects.status</code>: brief, storyboard, rendering, qa, assembling, needs_review, complete, failed, deleted.</li>
-    <li><code>storyboard_versions.state</code>: draft, revised, approved, rendering, in_review, complete, failed. Every edit makes a new version. Scenes whose photo, prompt, duration and model did not change reuse the earlier clip (<code>reused_from_scene_id</code>), so edits do not re-bill.</li>
+    <li><code>storyboard_versions.state</code>: draft, revised, approved, rendering, in_review, complete, failed. Unchanged scenes reuse earlier clips (<code>reused_from_scene_id</code>).</li>
     <li><code>scenes.render_status</code>: pending, not_needed, queued, rendering, done, failed, needs_review.</li>
-    <li><code>render_jobs.status</code>: queued, submitted, succeeded, failed, cancelled, blocked, with a unique <code>idempotency_key</code> and <code>attempt_number</code>.</li>
+    <li><code>render_jobs.status</code>: queued, submitted, succeeded, failed, cancelled, blocked; unique <code>idempotency_key</code>.</li>
     <li><code>final_videos.publish_state</code>: not_posted, awaiting_approval, approved, rejected, expired, posted, held. <code>voice_status</code>: ok, none, builtin, failed.</li>
-    <li><code>publish_jobs.status</code>: queued, publishing, published, failed, held.</li>
-    <li><code>automation_runs.status</code>: pending, scheduled, running, retrying, awaiting_plan, done, with <code>outcome</code>, <code>skip_code</code> and <code>retry_kind</code>.</li>
+    <li><code>publish_jobs.status</code>: queued, publishing, published, failed, held. <code>automation_runs.status</code>: pending, scheduled, running, retrying, awaiting_plan, done.</li>
   </ul>
 
   <h2>The tick</h2>
-  <p><code>tick()</code> in <code>src/lib/server/jobs.ts</code> runs these steps in order. Each is wrapped so a failure is logged to <code>audit_events</code> and the next step still runs. Only one tick runs at a time per process; database leases (<code>lock_until</code>, the run lease) prevent two processes doing the same work.</p>
-  <ol>
-    <li>Sweep automation runs stuck in "running" for 30 minutes.</li>
-    <li>Scheduler: start runs for businesses that are due.</li>
-    <li>Submit queued render jobs.</li>
-    <li>Poll submitted render jobs (store clips, apply fallbacks, time out and cancel).</li>
-    <li>Poll AI music compositions.</li>
-    <li>Advance versions whose clips are all done (to the visual check or to assembly).</li>
-    <li>Run the visual check, then assembly again for versions it passed.</li>
-    <li>Process the publish queue.</li>
-    <li>Expire videos waiting too long; expire unapproved plans; send expiry reminders.</li>
-    <li>Check social connections.</li>
-    <li>Deliver email notifications.</li>
-  </ol>
+  <p><code>tick()</code> in <code>src/lib/server/jobs.ts</code> runs these steps in order; each is isolated so one failure is logged and the rest still run: sweep stuck runs; start due automatic runs; submit queued renders; poll submitted renders; poll music compositions; advance versions; visual check, then assembly again; process the publish queue; expire waiting videos and plans, send reminders; check social connections; deliver notifications.</p>
 
-  <h2>What triggers the tick</h2>
-  <table>
-    <thead><tr><th style="width:26%">Trigger</th><th style="width:22%">Where</th><th>When it is used</th></tr></thead>
-    <tbody>
-      <tr><td>In-process loop</td><td><code>src/instrumentation.ts</code></td><td>Long-running servers and local dev. Every 4 s (<code>WORKER_INTERVAL_MS</code>). On by default except on Vercel; control with <code>RUN_WORKER_IN_PROCESS</code>.</td></tr>
-      <tr><td>Standalone worker</td><td><code>npm run worker</code></td><td>A separate process sharing the same Postgres. Set <code>RUN_WORKER_IN_PROCESS=false</code> on the web app.</td></tr>
-      <tr><td>Cron tick</td><td><code>/api/cron/tick</code></td><td>Bearer <code>CRON_SECRET</code>. Called daily by Vercel cron (<code>vercel.json</code>) and every 5 minutes by GitHub Actions (<code>.github/workflows/cron-tick.yml</code>).</td></tr>
-      <tr><td>Database kick</td><td><code>/api/cron/kick</code></td><td>Called every minute by Supabase <code>pg_cron</code> (<code>db/supabase/scheduler.sql</code>), authorized by the token in <code>scheduler_token</code>. Answers 202 at once, then works for most of the minute.</td></tr>
-      <tr><td>Drive chain</td><td><code>src/lib/server/drive.ts</code>, <code>/api/cron/drive</code></td><td>After approval on serverless hosts: ticks every 5 s inside one function, hands off to a fresh one before the 300 s limit, up to 25 hops, and stops when the project is done.</td></tr>
-    </tbody>
-  </table>
-  <div class="box">
-    <div class="box-title">In the host</div>
-    <p>Most of this machinery exists because Vercel Hobby cron is slow. In rample.ai, run <code>tick()</code> as a recurring job on the host's queue or scheduler every few seconds to a minute, and enqueue an immediate run after approval instead of the drive chain. Every step must finish inside the host's function or worker time limit: assembling a 15 second video with FFmpeg must fit in one step (the source does it within 300 seconds).</p>
-  </div>
-  <hr class="end">
-</section>
-
-<!-- ============================== B5 ============================== -->
-<section class="chapter">
-  <div class="eyebrow">Part B &middot; Section B5</div>
-  <h1 class="title">Choose an integration approach</h1>
-
-  <h2>Option A: engine as a module inside the host (recommended for a Node or TypeScript backend)</h2>
-<pre><code>host app
- |- UI (host components): Create &gt; Video, Posts &gt; weekly video, Library tags, staff admin
- |- video engine module
- |   |- core/        copied from src/lib/core (pure rules)
- |   |- ai/          prompts and Claude calls
- |   |- pipeline/    storyboard, render, qa, assemble, publish, automation, editor, concepts
- |   |- providers/   Higgsfield + Pika adapter
- |   |- media/, voice/, music
- |   |- adapters/    NEW: tenancy, business facts, library, storage, social, notify, jobs, billing
- |- host database: video_* tables (B7)
- |- host worker or cron: runs the tick (B4)</code></pre>
-  <p><strong>Steps:</strong> copy <code>src/lib/core</code> unchanged; copy <code>src/lib/server/{ai,pipeline,providers,media,voice,music.ts,usage.ts}</code>; replace the imports of <code>db.ts</code>, <code>repo.ts</code>, <code>storage.ts</code>, <code>auth.ts</code>, <code>audit.ts</code>, <code>social/</code>, <code>email/</code>, <code>jobs.ts</code> and <code>drive.ts</code> with adapters onto host services; translate the migrations to the host's migration tool; rebuild the UI.</p>
-  <p>If the host uses an ORM, you do not have to rewrite every query at once. Give the engine a <code>q</code>/<code>one</code>/<code>maybe</code>/<code>tx</code> implementation on the host's connection pool first, then convert queries later if you want to.</p>
-
-  <h2>Option B: engine as a separate service</h2>
-  <p>Deploy the source's server code headless (no pages) as an internal service with its own Postgres and storage, and add a small authenticated internal API: create project, get project, approve, edit, post, list videos, automation settings, library sync, plus webhooks back to the host for notifications and status. The host calls it server to server with a shared secret and the host's business id.</p>
-
-  <h2>How to decide</h2>
-  <table>
-    <thead><tr><th style="width:30%">If the host...</th><th>Choose</th></tr></thead>
-    <tbody>
-      <tr><td>runs Node or TypeScript on the server</td><td>Option A: one source of truth for business facts, Library, notifications and billing.</td></tr>
-      <tr><td>is not on Node (Python, Ruby, Go, PHP...)</td><td>Option B, or Option A only if the team is ready to translate the engine.</td></tr>
-      <tr><td>cannot run FFmpeg or 1 to 2 minute jobs</td><td>Option B on infrastructure that can, or keep assembly in a worker.</td></tr>
-      <tr><td>owner wants the engine isolated</td><td>Option B.</td></tr>
-    </tbody>
-  </table>
-  <p>Trade-off: Option B duplicates business facts and Library data (they must be synced) and splits notifications and billing across two systems. Either way, the machine that assembles needs FFmpeg and a worker that can run 1 to 2 minute steps.</p>
-  <hr class="end">
-</section>
-
-<!-- ============================== B6 ============================== -->
-<section class="chapter">
-  <div class="eyebrow">Part B &middot; Section B6</div>
-  <h1 class="title">Integration seams: the adapters you write</h1>
-  <p class="lead">Each seam is a place where the engine touches something the host already owns. Fill in the Host column during discovery and get it approved before you write code.</p>
-
-  <table>
-    <thead><tr><th style="width:22%">Seam</th><th style="width:40%">Source today</th><th>Host (fill in)</th></tr></thead>
-    <tbody>
-      <tr><td>Tenancy</td><td><code>business_profiles.id</code>, one business per user (<code>owner_user_id</code> unique)</td><td>Host business or account id; many users per business</td></tr>
-      <tr><td>Current user and roles</td><td><code>requireUser()</code> in <code>auth.ts</code>; single account; <code>users.role</code> (owner or staff) exists, but every page is open to the one account</td><td>Host session; staff vs customer</td></tr>
-      <tr><td>Business facts</td><td><code>business_profiles</code>, <code>promotions</code>, <code>calendar_items</code>; read via <code>repo.ts</code> and <code>pipeline/context.ts</code></td><td>Services &amp; pricing, Website, Settings</td></tr>
-      <tr><td>Library photos</td><td><code>assets</code> table + storage; <code>pipeline/assets.ts</code></td><td>Host Library items and storage</td></tr>
-      <tr><td>File storage</td><td><code>storage.ts</code>: put, local path, signed URL, public link</td><td>Host storage</td></tr>
-      <tr><td>Social posting</td><td><code>social_connections</code>, <code>social/instagram.ts</code></td><td>Host connections (Instagram, Facebook, LinkedIn, Google Business)</td></tr>
-      <tr><td>Notifications</td><td><code>notifications</code> + Resend via <code>pipeline/notify.ts</code></td><td>Host bell and email</td></tr>
-      <tr><td>Background jobs</td><td><code>jobs.ts</code>, <code>drive.ts</code>, <code>/api/cron/*</code></td><td>Host queue or cron</td></tr>
-      <tr><td>AI chat</td><td><code>AskRample.tsx</code> + <code>planEdit</code> / <code>applyPendingEdit</code></td><td>Host "Ask Rample AI"</td></tr>
-      <tr><td>Weekly plan</td><td><code>pipeline/automation.ts</code>, automation columns on <code>business_profiles</code></td><td>Host weekly posts planner</td></tr>
-      <tr><td>Billing</td><td><code>usage.ts</code> (dollar cost per video); no limits</td><td>Host Money page / plan limits</td></tr>
-      <tr><td>Analytics</td><td><code>post_insights</code> (unused)</td><td>Host Analytics</td></tr>
-      <tr><td>Staff admin</td><td><code>src/app/staff/*</code></td><td>Host internal admin</td></tr>
-      <tr><td>Audit log</td><td><code>audit_events</code> via <code>audit.ts</code></td><td>Host audit or activity log</td></tr>
-    </tbody>
-  </table>
-
-  <h2>B6.1 Tenancy and auth</h2>
+  <h2>Scheduling it in rample.ai</h2>
   <ul>
-    <li>Replace <code>business_profiles.owner_user_id</code> with the host's business id. Every engine table is scoped by <code>business_id</code> and every query filters by it; keep that property. Every read and write of a project, asset, version, scene, final video or run must check it belongs to the caller's business.</li>
-    <li>Staff tools need the host's staff role. Customers never see the model registry, Review queue, Ops page, model names in errors, or provider errors.</li>
+    <li>Run <code>tick()</code> every 5 to 60 seconds on the host's queue, worker or cron, one at a time (the source guards with a process flag and database leases; keep the leases).</li>
+    <li>After an approval, enqueue a tick right away instead of waiting.</li>
+    <li>Each tick step must fit the host's job time limit. Assembling a 15 second video with FFmpeg takes under 300 seconds in the source.</li>
+    <li>Do not port <code>drive.ts</code>, <code>/api/cron/kick</code>, <code>db/supabase/scheduler.sql</code>, the GitHub Actions workflow or <code>vercel.json</code> cron, unless rample.ai runs on Vercel with no queue; then use Vercel cron plus the drive chain exactly as the source does.</li>
   </ul>
-
-  <h2>B6.2 Business facts</h2>
-  <p>The fact validator (<code>core/facts.ts</code>) and the details overlays (<code>core/details.ts</code>) only allow prices, discounts, dates, times, addresses and phone numbers that appear in the business facts or an active deal. Almost all reads go through <code>repo.ts</code> (<code>getBusiness</code>, <code>validPromotions</code>, <code>factSourcesFor</code>, <code>calendarFor</code>) and <code>pipeline/context.ts</code> (<code>businessContext</code>, the data sent to Claude). That makes <code>repo.ts</code> the natural adapter: re-implement its functions on the host's tables and most of the engine will not notice.</p>
-  <p>The <code>Business</code> object needs: name, business type, audience, tone, services (name and price), address, phone, hours, booking link, call-to-action text, brand colors, logo path, time zone, extra facts, plus the automation, caption style, caption preferences, voice, music and notification settings. Read facts live from the host; do not copy them into a second table that can drift. Fields the host lacks (likely call-to-action text, deals with dates, hours, owner calendar items with Mute, caption style and preferences, voice and music defaults, automation settings) go in a <code>video_business_settings</code> table keyed by the host business id, or onto the host's business table.</p>
-
-  <h2>B6.3 Library</h2>
-  <p>For each host Library photo the engine needs a side table (<code>video_asset_tags</code>) keyed by the host Library item id:</p>
-  <ul>
-    <li><strong>Derived files:</strong> a 1080&times;1920 crop used as the video model's start frame (<code>crop_path</code>) and a thumbnail, made with FFmpeg (<code>makeDerivatives</code> in <code>media/ffmpeg.ts</code>).</li>
-    <li><strong>Claude tags</strong> (<code>tagPhoto</code>): <code>area</code>, <code>angle</code>, <code>subject</code>, <code>people_visible</code>, <code>faces_visible</code>, <code>customer_face</code>, <code>text_visible</code>, <code>quality_issues</code>, <code>animation_suitability</code>, <code>motion_tags</code>, <code>tag_status</code>.</li>
-    <li><strong>Checks:</strong> <code>low_res</code> (short side under 720 px), <code>rights_confirmed</code> (required; a database check enforces it), <code>consent</code> (required when a customer's face shows), <code>disabled</code>.</li>
-  </ul>
-  <p>Tag new photos in the background when they enter the Library, not when a video starts. Eligibility is in <code>photoEligibility</code> and the minimum in <code>libraryStatus</code> (both <code>core/automation-rules.ts</code>). Which Library sources are eligible is an owner decision (A9, question 4).</p>
-
-  <h2>B6.4 Storage</h2>
-  <p>The engine stores original photos (unless the host already has them), crops, thumbnails, rendered clips, voiceover files, music, final videos and posters. Keep this behaviour:</p>
-  <ul>
-    <li>Private storage. Links to the browser are signed and expire. <code>stableExpiry</code> rounds expiry times to a window so the same link is reused and cached, and <code>/api/media/...</code> redirects to the storage provider's signed URL so files never stream through the app server. This fixed a large bandwidth bill on Vercel.</li>
-    <li>Video providers and Instagram need a <strong>public URL</strong> for the start image and the final video. <code>createPublicLink</code> issues a short-lived link (<code>/api/public/[token]</code>) that is revoked after use.</li>
-    <li>FFmpeg needs local file paths: <code>localPath</code> downloads to a temp directory and caches.</li>
-  </ul>
-
-  <h2>B6.5 Social posting</h2>
-  <p>The host already connects Instagram, Facebook, LinkedIn and Google Business: reuse those tokens. Implement the <code>PublishAdapter</code> interface from <code>social/instagram.ts</code> per platform: <code>checkAccount</code>, <code>publishingLimit</code>, <code>createContainer</code> (video URL, caption, AI label), <code>containerStatus</code>, <code>publish</code>, <code>permalink</code>. Only Instagram Reels is implemented and tested.</p>
-  <ul>
-    <li>Instagram: Graph API <code>v23.0</code> by default (<code>IG_GRAPH_VERSION</code>); professional accounts only; <code>media_type=REELS</code>; the AI label parameter is <code>IG_AI_FLAG_PARAM</code>, default <code>is_ai_generated</code> (confirm the name with Meta); respect the 24-hour publishing limit.</li>
-    <li><code>runFinalChecks</code> in <code>publish.ts</code> runs before every post; keep every check listed in A6.6.</li>
-  </ul>
-
-  <h2>B6.6 Notifications</h2>
-  <p>Kinds sent today: plan waiting for approval, video ready for review, video posted, run skipped (owner-fixable), problem (staff review, posting failed, connection broken), and expiry reminder. Email is limited to one per kind per business per day, with preferences (approvals, problems, posted) in <code>notify_prefs</code>. Map these to the host's bell and email system.</p>
-
-  <h2>B6.7 Weekly posts planner</h2>
-  <p>Recommended: let the host's planner own the calendar and cadence, and treat a video as one post type. When the planner decides a slot is a video, it calls the engine's <code>startRun</code> equivalent with the slot time. The engine's own scheduler (<code>schedulerTick</code>, cap 1 to 3 a week, slot times, lead time from <code>measuredLeadHours</code>) can be kept if the host planner cannot do this, but then the two must not double-book a slot. Keep from the engine either way: the 24-hour gap, the 14-day variety rule, the skip codes and retry ladder (<code>SKIP_CODES</code>, <code>retryPlan</code>), plan expiry, and policy approval invalidation (<code>invalidatePolicies</code>).</p>
-
-  <h2>B6.8 Ask Rample AI</h2>
-  <p>On a video page, route video-change requests to <code>planEdit</code> (returns a structured edit the owner confirms, then <code>applyPendingEdit</code> in <code>pipeline/editor.ts</code>). Elsewhere, the chat can start a video (create a manual project from the request) or explain how videos are chosen.</p>
-
-  <h2>B6.9 Billing</h2>
-  <p>The engine records the real dollar cost per video (<code>usage.ts</code>, <code>render_jobs.credits_used</code>, <code>api_usage</code>) with <strong>no spend limit</strong> by client choice. If the owner adds credits or a monthly video limit (A9, question 1), check it before approval and before an automatic run starts, never mid-render.</p>
-  <hr class="end">
 </section>
 
 <!-- ============================== B7 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B7</div>
-  <h1 class="title">Data model</h1>
-  <p class="lead">Translate <code>db/migrations/</code> (0001 to 0022; there is no 0004) to the host's migration tool. Prefix engine tables with <code>video_</code> or put them in their own schema. Replace <code>business_profiles</code> and <code>assets</code> with host tables plus the side tables in B6.</p>
-  <p>Tip: run the source once against an empty Postgres (<code>DATABASE_URL=... npm run migrate</code>) and dump the resulting schema with <code>pg_dump --schema-only</code>. That gives you the final shape without replaying 21 migrations by hand.</p>
-
+  <h1 class="title">Approach: how to bring the engine in</h1>
   <table>
-    <thead><tr><th style="width:27%">Table</th><th style="width:43%">Purpose</th><th>Keep / change</th></tr></thead>
+    <thead><tr><th style="width:34%">If the host server is...</th><th>Do this</th></tr></thead>
     <tbody>
-      <tr><td><code>projects</code></td><td>One video idea and its lifecycle; <code>origin</code> manual, suggested or auto; <code>autopilot</code>, <code>autopilot_post</code>; voice, music, text style; pending edit</td><td>Keep; <code>business_id</code> becomes the host id</td></tr>
-      <tr><td><code>storyboard_versions</code></td><td>Immutable plan versions with approval (person or policy), caption, hashtags, visual check result</td><td>Keep</td></tr>
-      <tr><td><code>scenes</code></td><td>Scene per version: role, duration, photo, treatment, motion prompt, model and fallbacks, clip, voiceover, on-screen text, detail kind</td><td>Keep; <code>background_asset_id</code> points to the host Library item</td></tr>
-      <tr><td><code>render_jobs</code></td><td>Provider jobs with idempotency key, attempt, cost, failure kind</td><td>Keep</td></tr>
-      <tr><td><code>final_videos</code></td><td>Assembled file, poster, technical and visual check, voice status, publish state, revision</td><td>Keep</td></tr>
-      <tr><td><code>video_voiceovers</code></td><td>Continuous voiceover per video</td><td>Keep</td></tr>
-      <tr><td><code>publish_jobs</code>, <code>check_results</code></td><td>Publish queue and the final checks log</td><td>Keep; add platform when more arrive</td></tr>
-      <tr><td><code>social_connections</code></td><td>Encrypted tokens</td><td>Replace with host connections</td></tr>
-      <tr><td><code>automation_runs</code>, <code>policy_approvals</code>, <code>scheduler_token</code></td><td>Automatic runs, approvals, database scheduler token</td><td>Keep or merge with the host planner (B6.7)</td></tr>
-      <tr><td><code>concepts</code>, <code>steers</code></td><td>Idea candidates with scores; steer periods</td><td>Keep</td></tr>
-      <tr><td><code>calendar_items</code>, <code>calendar_mutes</code></td><td>Owner calendar and mutes of built-in items</td><td>Keep unless the host has a calendar</td></tr>
-      <tr><td><code>promotions</code></td><td>Deals</td><td>Keep unless the host has deals</td></tr>
-      <tr><td><code>video_feedback</code>, <code>human_reviews</code></td><td>Owner ratings; staff review decisions</td><td>Keep</td></tr>
-      <tr><td><code>model_registry</code>, <code>model_pins</code>, <code>registry_meta</code>, <code>router_decisions</code></td><td>Models, pins, versions, routing decisions</td><td>Keep; seed from migrations 0003, 0008, 0017, 0020, 0021</td></tr>
-      <tr><td><code>music_tracks</code></td><td>Uploaded and composed tracks</td><td>Keep</td></tr>
-      <tr><td><code>api_usage</code>, <code>budget_ledger</code></td><td>Cost tracking</td><td>Keep; feed host billing</td></tr>
-      <tr><td><code>visual_checks</code></td><td>Visual check detail per scene</td><td>Keep if the check stays (A9, question 3)</td></tr>
-      <tr><td><code>notifications</code>, <code>notification_deliveries</code></td><td>In-app and email</td><td>Replace with host system</td></tr>
-      <tr><td><code>audit_events</code></td><td>Audit log</td><td>Replace or keep</td></tr>
-      <tr><td><code>users</code>, <code>sessions</code>, <code>rate_limits</code>, <code>public_links</code></td><td>Source infrastructure</td><td>Replace with host equivalents (keep <code>public_links</code> if the host has no short-lived public URLs)</td></tr>
-      <tr><td><code>post_insights</code></td><td>Unused insights table</td><td>Keep for future analytics</td></tr>
+      <tr><td>TypeScript or JavaScript on Node, with Postgres</td><td><strong>Option A: module.</strong> Copy the engine into one new folder, swap the adapters in B8, translate migrations, build the UI. This is the expected case.</td></tr>
+      <tr><td>Node with a non-Postgres database</td><td>Option A, but give the engine its own Postgres schema or database for <code>video_</code> tables, and adapt only reads of host data.</td></tr>
+      <tr><td>Not Node (Python, Ruby, Go, PHP...)</td><td><strong>Option B: service.</strong> Deploy the source's server code headless as an internal service with its own Postgres and storage. Add an authenticated internal API (create, get, approve, edit, post, list, settings, library sync) and webhooks back for notifications and status. The host UI calls it server to server with a shared secret and the business id.</td></tr>
     </tbody>
   </table>
 
-  <h2>The model registry</h2>
-  <p>The registry seed is the most important data to carry over. Each row holds the provider endpoint; <code>request_config</code> (submit, poll and cancel templates with <code>{{prompt}}</code>, <code>{{start_image_url}}</code>, <code>{{duration}}</code> and <code>{{id}}</code> placeholders, plus the JSON paths to read the id, status and output URL); allowed durations; per-second cost; typical latency; <code>best_for</code> and <code>avoid_for</code> tags; and <code>prompt_guidelines</code> that Claude follows when writing that model's prompt. Prices are in A7. To add a model, add a migration with a new row; no code change is needed if the provider is Higgsfield or Pika.</p>
-  <hr class="end">
+  <h2>Option A layout</h2>
+<pre><code>&lt;host&gt;/lib/video/
+  core/        <span class="c"># src/lib/core, unchanged</span>
+  ai/          <span class="c"># src/lib/server/ai (prompts unchanged)</span>
+  pipeline/    <span class="c"># src/lib/server/pipeline</span>
+  providers/, media/, voice/, music.ts, usage.ts, jobs.ts
+  adapters/    <span class="c"># NEW: db, repo, storage, auth, social, notify, audit, rate-limit, config (B8)</span>
+  assets/      <span class="c"># fonts and starter music</span>
+  tests/       <span class="c"># ported Vitest suite + fake provider</span>
+&lt;host&gt;/app/dashboard/marketing/...   <span class="c"># UI (B10)</span>
+&lt;host&gt;/migrations/xxxx_video_*.sql   <span class="c"># tables (B9)</span></code></pre>
+  <p>Fix imports so pipeline files import <code>../adapters/db</code>, <code>../adapters/repo</code> and so on instead of <code>../db</code>, <code>../repo</code>. If the host uses an ORM, still implement <code>q</code>/<code>one</code>/<code>maybe</code>/<code>tx</code> on the host's Postgres pool so the engine's SQL runs unchanged.</p>
 </section>
 
 <!-- ============================== B8 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B8</div>
-  <h1 class="title">Screen mapping</h1>
-  <p class="lead">Use the source pages as working references for behaviour and copy. Rebuild them with host components.</p>
+  <h1 class="title">Adapters onto host services</h1>
+  <p class="lead">Each adapter keeps the source module's exported function names and types, so the pipeline code does not change.</p>
+
   <table>
-    <thead><tr><th style="width:30%">Source page</th><th style="width:30%">Purpose</th><th>Host location</th></tr></thead>
+    <thead><tr><th style="width:18%">Adapter</th><th style="width:30%">Source module</th><th>Implement on the host</th></tr></thead>
     <tbody>
-      <tr><td><code>/create</code></td><td>Make a video</td><td>Marketing &gt; Create, "Video" choice</td></tr>
-      <tr><td><code>/projects/[id]</code></td><td>Plan, progress, ready, posting results, posted (one screen per stage)</td><td>A video detail view opened from Create "Latest creation" or Posts</td></tr>
-      <tr><td><code>/projects/[id]/shots/[n]</code></td><td>Edit one shot</td><td>Panel or page inside the video detail view</td></tr>
-      <tr><td><code>/projects/[id]/editor</code></td><td>Advanced editor</td><td>"More options" inside the video detail view</td></tr>
-      <tr><td><code>/drafts</code> (and <code>/posted</code>, which redirects there)</td><td>My videos</td><td>Create "Latest creation" list and Posts "Posted"</td></tr>
-      <tr><td><code>/marketing</code></td><td>Auto-posting settings and this week</td><td>Posts &gt; Weekly posts card, Settings and Coming up</td></tr>
-      <tr><td><code>/onboarding</code></td><td>Photos</td><td>Library (tags, usable badge, checklist)</td></tr>
-      <tr><td><code>/profile</code></td><td>My business</td><td>Services &amp; pricing, Website, Settings</td></tr>
-      <tr><td><code>/calendar</code></td><td>Holidays and events</td><td>Posts &gt; Settings ("How posts are chosen") or Scheduling</td></tr>
-      <tr><td><code>/dashboard</code></td><td>Home: what needs you, this week</td><td>Host Home and the Needs you badge</td></tr>
-      <tr><td><code>/help</code></td><td>Help</td><td>Host Help</td></tr>
-      <tr><td><code>/staff/review</code>, <code>/staff/registry</code>, <code>/staff/ops</code></td><td>Staff tools</td><td>Host internal admin</td></tr>
-      <tr><td><code>/login</code>, account menu, <code>/marketing/connect-mock</code></td><td>Single test account; demo Instagram connection</td><td>Removed; host auth and connections</td></tr>
+      <tr><td>db</td><td><code>db.ts</code>: <code>q</code>, <code>one</code>, <code>maybe</code>, <code>tx</code>, <code>json</code>, <code>newId</code>, <code>todayIso</code>, <code>UserError</code></td><td>The host Postgres pool. Migrations run through the host's tool, not on startup.</td></tr>
+      <tr><td>repo</td><td><code>repo.ts</code>: <code>getBusiness</code>, <code>getAssets</code>, <code>validPromotions</code>, <code>getPromotions</code>, <code>assetEligibility</code>, <code>getLibraryStatus</code>, <code>factSourcesFor</code>, <code>calendarFor</code>, <code>activeSteer</code>, <code>liveConnection</code>...</td><td>Build <code>Business</code> from host business data plus <code>video_business_settings</code>. Build <code>Asset</code> from host Library items (Uploaded and From your website, images only) joined with <code>video_asset_tags</code>; return items without <code>rights_confirmed</code> as <code>disabled</code>, so they are never used. Keep the registry, steers, calendar and promotion reads on <code>video_</code> tables.</td></tr>
+      <tr><td>auth</td><td><code>requireUser</code>, <code>requireSignedIn</code>, <code>sameOrigin</code></td><td>Host session returning <code>{ user, businessId }</code>; a <code>requireStaff</code> check (host role, or <code>VIDEO_STAFF_EMAILS</code>); host CSRF protection.</td></tr>
+      <tr><td>storage</td><td><code>putFile</code>, <code>putLocalFile</code>, <code>localPath</code>, <code>readFile</code>, <code>removeFile</code>, <code>signedUrl</code>, <code>createPublicLink</code>, <code>revokePublicLink</code>, <code>directUrl</code>, <code>fileExists</code></td><td>Host storage. Keep private files, signed expiring links, redirect-based serving, stable expiries (<code>stableExpiry</code>), and short-lived public links revoked after use.</td></tr>
+      <tr><td>social</td><td><code>PublishAdapter</code> in <code>social/instagram.ts</code>: <code>checkAccount</code>, <code>publishingLimit</code>, <code>createContainer</code>, <code>containerStatus</code>, <code>publish</code>, <code>permalink</code></td><td>Keep the Graph API calls; take the token and account id from the host's Instagram connection. Connecting accounts stays in the host (<code>authorizeUrl</code> and <code>exchangeCode</code> are not needed). <code>liveConnection</code> reads the host connection.</td></tr>
+      <tr><td>notify</td><td><code>pipeline/notify.ts</code>, <code>email/</code></td><td>Create items with the host notification service and send email through it. Keep the kinds and the one-email-per-kind-per-day rule.</td></tr>
+      <tr><td>library write-back</td><td>(new)</td><td>After assembly passes, create a host Library item (type video, source "Made by Rample AI") for the final file; store its id on <code>video_final_videos</code>.</td></tr>
+      <tr><td>audit, rate-limit</td><td><code>audit.ts</code>, <code>rate-limit.ts</code></td><td>Host equivalents, or keep on <code>video_audit_events</code> and <code>video_rate_limits</code>.</td></tr>
+      <tr><td>config</td><td><code>config.ts</code></td><td>Host config; <code>appUrl</code> is rample.ai's public URL; <code>workerInProcess</code> false.</td></tr>
     </tbody>
   </table>
-  <p>Useful components to read before rebuilding: <code>CaptionDesigner.tsx</code>, <code>AskRample.tsx</code>, <code>VoicePicker.tsx</code>, <code>MusicPicker.tsx</code>, <code>UploadPhotos.tsx</code> (client-side resize), <code>ApproveGate.tsx</code> and <code>Progress.tsx</code>.</p>
-  <hr class="end">
+
+  <h2>Weekly posts</h2>
+  <p>Video slots are run by the engine's own scheduler (<code>schedulerTick</code>, which calls <code>startRun</code> when a business is due), using the video settings stored in <code>video_business_settings</code> (cap, <code>post_slots</code>, time zone). The host's Weekly posts card only shows and edits those settings and lists video runs in Coming up and Needs you. Two rules link them: the host's Pause also sets the engine's <code>paused</code>, and the host planner must not place another weekly post in a video slot (read the engine's next video slot when planning). Keep the engine's 24-hour gap, 14-day variety rule, skip codes and retry ladder (<code>SKIP_CODES</code>, <code>retryPlan</code>), plan expiry and policy invalidation (<code>invalidatePolicies</code>) unchanged.</p>
 </section>
 
 <!-- ============================== B9 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B9</div>
-  <h1 class="title">Port plan: phases and acceptance checks</h1>
-  <p class="lead">Each phase is shippable behind a feature flag and ends with a "done when" check. Do them in order.</p>
+  <h1 class="title">Data model</h1>
+  <p class="lead">Get the final schema by running the source's migrations against an empty Postgres and dumping it, then write one host migration that creates the <code>video_</code> tables.</p>
+<pre><code>cd ../03_baxa_rample
+DATABASE_URL=postgres://.../scratch npm run migrate
+pg_dump --schema-only --no-owner postgres://.../scratch &gt; /tmp/video_schema.sql</code></pre>
 
-  <div class="phase">
-    <h3>Phase 0: Discovery (no code)</h3>
-    <ul>
-      <li>Fill in the B6 table and choose Option A or B. List what the host already has for deals, calendar, notifications, queue, storage and Instagram.</li>
-      <li>Get answers to A9 from the owner.</li>
-    </ul>
-    <div class="done"><b>Done when</b> the owner has approved the mapping and the answers.</div>
-  </div>
-
-  <div class="phase">
-    <h3>Phase 1: Engine and data</h3>
-    <ul>
-      <li>Copy <code>src/lib/core</code> and its tests unchanged. Port the server pipeline behind adapters (start with <code>db.ts</code>, <code>repo.ts</code> and <code>storage.ts</code>). Create the tables. Seed the model registry.</li>
-      <li>Port <code>tests/</code>, including <code>tests/support/fake-provider.ts</code>, a fake video provider so tests never spend credits.</li>
-    </ul>
-    <div class="done"><b>Done when</b> the core and pipeline tests pass in the host against the host database, using the fake provider.</div>
-  </div>
-
-  <div class="phase">
-    <h3>Phase 2: Library tagging</h3>
-    <ul><li>Tag Library photos in the background; build crops and thumbnails; show area, usable status, consent and rights; show the requested-shots checklist.</li></ul>
-    <div class="done"><b>Done when</b> uploading 6 photos from 4 areas makes the business eligible, and a photo with a customer's face cannot be used without consent.</div>
-  </div>
-
-  <div class="phase">
-    <h3>Phase 3: Manual video in Create</h3>
-    <ul><li>Create &gt; Video with the three choices, Suggest a topic, the plan screen, shot editing, approval, progress, the ready screen, captions and feedback. Wire the tick to the host's job system.</li></ul>
-    <div class="done"><b>Done when</b> a real video is made from real photos with live keys: plan approved, every scene rendered, voice and music present, technical check passed, cost recorded, and no fact in the video that is not in the business details.</div>
-  </div>
-
-  <div class="phase">
-    <h3>Phase 4: Posting</h3>
-    <ul><li>Use the host's Instagram connection; final checks; publish queue; posting results; Reconnect and Retry.</li></ul>
-    <div class="done"><b>Done when</b> a video posts as a Reel with the AI label to a test professional account, and a failed post can be retried without re-rendering.</div>
-  </div>
-
-  <div class="phase">
-    <h3>Phase 5: Weekly posts</h3>
-    <ul><li>Video inside the host's weekly plan (or the engine scheduler), settings, Coming up, This week, Needs you, steer, holidays and events.</li></ul>
-    <div class="done"><b>Done when</b>, with <code>PRE_PRODUCTION=false</code>, a business on Review first gets one video a week at its slot in its time zone, Pause holds it, Off cancels it, and an owner-fixable problem shows in Needs you and recovers after the fix.</div>
-  </div>
-
-  <div class="phase">
-    <h3>Phase 6: Editor, Ask Rample, notifications, staff tools</h3>
-    <ul><li>Advanced editor and Ask Rample edits; host notifications and email; Review queue, model registry and Ops in the host admin.</li></ul>
-    <div class="done"><b>Done when</b> changing only the caption style re-assembles with no new video cost, redoing one scene re-renders only that scene, and staff can see and resolve a failed video.</div>
-  </div>
-
-  <div class="phase">
-    <h3>Phase 7: Launch</h3>
-    <ul><li>Work through the checklist in B10.</li></ul>
-    <div class="done"><b>Done when</b> a week of real automatic videos has posted for a pilot business with no staff intervention.</div>
-  </div>
-  <hr class="end">
+  <table>
+    <thead><tr><th style="width:36%">Source table</th><th>In rample.ai</th></tr></thead>
+    <tbody>
+      <tr><td><code>projects</code>, <code>storyboard_versions</code>, <code>scenes</code>, <code>render_jobs</code>, <code>final_videos</code>, <code>video_voiceovers</code>, <code>publish_jobs</code>, <code>check_results</code></td><td>Create as <code>video_projects</code>, <code>video_storyboard_versions</code>, and so on. <code>business_id</code> uses the host's business id type. <code>scenes.background_asset_id</code> holds the host Library item id.</td></tr>
+      <tr><td><code>automation_runs</code>, <code>policy_approvals</code>, <code>concepts</code>, <code>steers</code>, <code>calendar_items</code>, <code>calendar_mutes</code>, <code>promotions</code></td><td>Create with the <code>video_</code> prefix.</td></tr>
+      <tr><td><code>video_feedback</code>, <code>human_reviews</code>, <code>visual_checks</code>, <code>music_tracks</code>, <code>api_usage</code>, <code>budget_ledger</code>, <code>post_insights</code></td><td>Create with the <code>video_</code> prefix (keep <code>video_feedback</code> as is).</td></tr>
+      <tr><td><code>model_registry</code>, <code>model_pins</code>, <code>registry_meta</code>, <code>router_decisions</code></td><td>Create with the prefix and seed the registry with the final rows (the state after migrations 0003, 0008, 0017, 0020 and 0021: four models, prices in A7).</td></tr>
+      <tr><td><code>business_profiles</code></td><td>Host business data, plus a new <code>video_business_settings</code> keyed by business id for the video-only columns: automation setting, weekly cap, paused, consent, time zone override, post slots, plan approval, notify prefs, hours (if the host lacks it), call to action, caption style and preferences, voice, music settings, <code>qa_manual</code>, run state (<code>next_run_at</code>, retry fields).</td></tr>
+      <tr><td><code>assets</code></td><td>Host Library items, plus a new <code>video_asset_tags</code> keyed by Library item id: tags, crop and thumbnail paths, <code>low_res</code>, <code>bad_orientation</code>, <code>rights_confirmed</code>, <code>consent</code>, <code>customer_face</code>, <code>disabled</code>.</td></tr>
+      <tr><td><code>social_connections</code>, <code>notifications</code>, <code>notification_deliveries</code>, <code>users</code>, <code>sessions</code></td><td>Not created: use the host's.</td></tr>
+      <tr><td><code>audit_events</code>, <code>rate_limits</code>, <code>public_links</code>, <code>scheduler_token</code></td><td>Host equivalents if they exist; otherwise <code>video_</code> tables. <code>scheduler_token</code> only if the Supabase kick is used.</td></tr>
+    </tbody>
+  </table>
+  <p>Keep every check constraint, unique key and index from the dump; several are safety rules (for example the unique render idempotency key and the AI-label check on publishing). One exception: the source's <code>assets_rights_confirmed</code> check required rights at upload. Host Library items arrive without it, so <code>video_asset_tags.rights_confirmed</code> defaults to false and the repo adapter treats unconfirmed photos as disabled.</p>
 </section>
 
 <!-- ============================== B10 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B10</div>
-  <h1 class="title">Configuration and launch checklist</h1>
-
-  <h2>Environment variables</h2>
-  <p>The full annotated list is in <code>.env.example</code>. Provider keys keep the same names in the host; the rest map to host equivalents.</p>
+  <h1 class="title">Routes and screens in Marketing</h1>
+  <p class="lead">Use the host's route conventions. The paths below assume its existing <code>/dashboard/marketing/&lt;tab&gt;</code> structure. Behaviour and copy come from the source page; components and styling come from the host.</p>
   <table>
-    <thead><tr><th style="width:32%">Variable</th><th style="width:16%">Production</th><th>Purpose</th></tr></thead>
+    <thead><tr><th style="width:38%">Host route</th><th style="width:26%">Source reference</th><th>What it is (Part A)</th></tr></thead>
     <tbody>
-      <tr><td><code>APP_URL</code></td><td>Required</td><td>Public base URL; used for public links and the Instagram redirect</td></tr>
-      <tr><td><code>APP_SECRET</code></td><td>Required</td><td>16+ characters (32+ recommended); signs media links and sessions</td></tr>
-      <tr><td><code>CRON_SECRET</code></td><td>Required</td><td>Bearer token for <code>/api/cron/tick</code> and <code>/api/cron/drive</code></td></tr>
-      <tr><td><code>TOKEN_ENCRYPTION_KEY</code></td><td>Recommended</td><td>AES-GCM key for social tokens; defaults to <code>APP_SECRET</code></td></tr>
-      <tr><td><code>DATABASE_URL</code></td><td>Required</td><td>Postgres (Supabase pooler, port 6543)</td></tr>
-      <tr><td><code>SUPABASE_URL</code>, <code>SUPABASE_SERVICE_ROLE_KEY</code>, <code>SUPABASE_BUCKET</code></td><td>Required</td><td>Private storage bucket (default <code>rample-media</code>)</td></tr>
-      <tr><td><code>ANTHROPIC_API_KEY</code>, <code>CLAUDE_MODEL</code></td><td>Required</td><td>Claude; without a key the offline stand-in runs</td></tr>
-      <tr><td><code>HIGGSFIELD_API_KEY</code>, <code>PIKA_API_KEY</code></td><td>At least one</td><td>Video models (and AI music for Pika)</td></tr>
-      <tr><td><code>ELEVENLABS_API_KEY</code></td><td>Required</td><td>Voiceover; without it Auto-post videos wait for the owner</td></tr>
-      <tr><td><code>INSTAGRAM_APP_ID</code>, <code>INSTAGRAM_APP_SECRET</code></td><td>Required to post</td><td>Meta app (Instagram API with Instagram Login)</td></tr>
-      <tr><td><code>RESEND_API_KEY</code>, <code>EMAIL_FROM</code></td><td>For email</td><td>Sender on a verified domain</td></tr>
-      <tr><td><code>PRE_PRODUCTION</code></td><td><strong>Set to false</strong></td><td>Test mode is on unless this is exactly <code>false</code></td></tr>
-      <tr><td><code>VISUAL_QA</code></td><td>Decide</td><td><code>off</code> disables the visual check (A9, question 3)</td></tr>
-      <tr><td><code>RUN_WORKER_IN_PROCESS</code></td><td>Depends</td><td>Default on except on Vercel; <code>false</code> when a separate worker runs</td></tr>
-      <tr><td><code>MUSIC_TRACKS</code>, <code>SHOTSTACK_API_KEY</code></td><td>Optional</td><td>Licensed tracks (<code>mood|Title|URL</code>, comma separated); cloud assembly</td></tr>
+      <tr><td><code>/dashboard/marketing/posts</code> (existing)</td><td><code>/marketing</code>, <code>/dashboard</code></td><td>Add the Videos section, video settings in Weekly posts, and video items in Coming up, Needs you, How posts are chosen and Posted (A5.1)</td></tr>
+      <tr><td><code>/dashboard/marketing/posts/videos</code></td><td><code>/drafts</code></td><td>All videos</td></tr>
+      <tr><td><code>/dashboard/marketing/posts/videos/new</code></td><td><code>/create</code></td><td>Make a video (A5.2)</td></tr>
+      <tr><td><code>/dashboard/marketing/posts/videos/[id]</code></td><td><code>/projects/[id]</code></td><td>The video page, one screen per stage (A5.3)</td></tr>
+      <tr><td><code>/dashboard/marketing/posts/videos/[id]/shots/[n]</code></td><td><code>/projects/[id]/shots/[n]</code></td><td>Edit one shot (may be a panel)</td></tr>
+      <tr><td><code>/dashboard/marketing/posts/videos/[id]/editor</code></td><td><code>/projects/[id]/editor</code></td><td>Advanced editor (More options)</td></tr>
+      <tr><td><code>/dashboard/marketing/posts/video-settings</code></td><td><code>/profile</code> (video parts), <code>/calendar</code>, <code>/marketing</code></td><td>Video settings (A5.4)</td></tr>
+      <tr><td><code>/dashboard/marketing/library</code> (existing)</td><td><code>/onboarding</code></td><td>Video tags, badge, rights and consent, checklist, Ready for video filter (A5.5)</td></tr>
+      <tr><td><code>/dashboard/marketing/video-admin/review</code>, <code>/models</code>, <code>/ops</code></td><td><code>/staff/review</code>, <code>/staff/registry</code>, <code>/staff/ops</code></td><td>Staff only; 404 for everyone else (A5.6)</td></tr>
     </tbody>
   </table>
-  <p class="small">Advanced overrides also exist: <code>HIGGSFIELD_API_BASE</code>, <code>PIKA_API_BASE</code>, <code>IG_GRAPH_VERSION</code>, <code>IG_AI_FLAG_PARAM</code>, <code>WORKER_INTERVAL_MS</code>, <code>DRIVE_TICK_MS</code>, <code>VOICE_BUILTIN</code>, <code>AI_MODE</code>, <code>SOCIAL_MODE</code>.</p>
-
-  <h2>Launch checklist</h2>
   <ul>
-    <li>All production keys set in the secret store; nothing committed.</li>
-    <li><code>PRE_PRODUCTION=false</code> (restores the consent box, weekly cap, 24-hour gap and variety rule).</li>
-    <li><code>VISUAL_QA</code> decided with the owner.</li>
-    <li>The tick runs on a schedule in production, and errors from tick steps raise an alert (they are written to <code>audit_events</code> as <code>tick.error</code>).</li>
-    <li>Meta app has the redirect URI registered and Instagram content publishing approved; the AI-label parameter name confirmed.</li>
-    <li>Storage bucket is private; public links expire and are revoked after use.</li>
-    <li>Provider balances (Higgsfield, Pika, ElevenLabs, Anthropic) have an owner and a low-balance alert.</li>
-    <li>Staff tools are reachable only with the staff role.</li>
-    <li>The pilot business is set to Review first, not Auto-post, for its first week.</li>
+    <li>Server operations the UI needs are the <code>*Action</code> exports in <code>src/app/actions.ts</code>; expose each as a host server action or API route with auth, business scoping, origin checks and the costly-action rate limit.</li>
+    <li>Reference components worth reading: <code>CaptionDesigner.tsx</code>, <code>AskRample.tsx</code> (the "Want to change something?" box), <code>VoicePicker.tsx</code>, <code>MusicPicker.tsx</code>, <code>UploadMusic.tsx</code>, <code>ApproveGate.tsx</code>, <code>Progress.tsx</code>, <code>IdeaChips.tsx</code>, <code>AutoRefresh.tsx</code>.</li>
+    <li>Do not bring over the source's login, navigation, <code>globals.css</code>, <code>/marketing/connect-mock</code>, <code>/help</code> or <code>/dashboard</code> pages.</li>
+    <li>Media URLs must stay signed and served by redirect (port <code>src/app/api/media/[...path]/route.ts</code> including <code>size=small</code> previews, and <code>/api/public/[token]</code> for providers and Instagram).</li>
   </ul>
-  <hr class="end">
 </section>
 
 <!-- ============================== B11 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B11</div>
-  <h1 class="title">Testing</h1>
-  <p class="lead">The test suite is your safety net for the port. Run it in the source first to see it green, then port it with the code and keep it green in the host.</p>
+  <h1 class="title">Build order and acceptance checks</h1>
+  <p class="lead">Do the phases in order. Do not start a phase until the previous one's checks pass. Commit at the end of each phase.</p>
 
-  <h2>Automated tests (<code>npm test</code>)</h2>
-  <p>187 Vitest cases in 16 files. They run against an in-memory PGlite database (<code>PGLITE_DIR=memory://</code>) with the fake provider in <code>tests/support/fake-provider.ts</code>, so they spend nothing. Highlights:</p>
-  <table class="plain">
-    <thead><tr><th style="width:32%">File</th><th>Covers</th></tr></thead>
-    <tbody>
-      <tr><td><code>core.test.ts</code>, <code>v4-core.test.ts</code></td><td>The pure rules: limits, facts, routing, ideation scoring, schedules (with snapshots)</td></tr>
-      <tr><td><code>pipeline.test.ts</code>, <code>v4-pipeline.test.ts</code></td><td>End to end with a fake clock: automation settings at every step, policy invalidation, scheduler lease, retries and recovery, cadence, the voice service against a stub server, each visual-check branch, email delivery, a 12-run rotation simulation</td></tr>
-      <tr><td><code>providers.test.ts</code></td><td>Each model stays on its own provider, Gemini Omni requests, out-of-credits detection</td></tr>
-      <tr><td><code>security.test.ts</code></td><td>Sign-in, rate limits, safe redirects, safe FFmpeg input</td></tr>
-      <tr><td><code>text-photos.test.ts</code>, <code>captions.test.ts</code>, <code>audio.test.ts</code>, <code>music.test.ts</code>, <code>editor.test.ts</code>, <code>usage.test.ts</code>, <code>media-links.test.ts</code></td><td>The feature areas their names say</td></tr>
-    </tbody>
-  </table>
+  <div class="phase">
+    <h3>Phase 0: Source and survey</h3>
+    <ul><li>B3 and B4. Choose the approach (B7). Write the notes file with the filled adapter table.</li></ul>
+    <div class="done"><b>Done when</b> the source tests pass (187) and the notes file names a host location for every adapter in B8.</div>
+  </div>
 
-  <h2>Harnesses (run by hand)</h2>
-  <table class="plain">
-    <thead><tr><th style="width:36%">Command</th><th>What it does</th></tr></thead>
-    <tbody>
-      <tr><td><code>npm run router-test -- out.csv</code></td><td>30 varied prompts through brief, storyboard and routing. No rendering. Uses Claude if a key is set. Writes a CSV to grade picks.</td></tr>
-      <tr><td><code>npm run concept-test -- out.csv</code></td><td>Suggest ideas on 10 sample profiles, then 8 automatic runs each; reports distinct idea types and invented facts (must be 0).</td></tr>
-      <tr><td><code>npm run voice-smoke</code></td><td>One real ElevenLabs call; checks audio length and recorded cost. Spends a few cents.</td></tr>
-      <tr><td><code>npm run qa-calibrate -- labels.csv out.csv</code></td><td>Runs the real visual check on clips labeled good or bad and reports how many bad clips pass (target at most 10%).</td></tr>
-    </tbody>
-  </table>
-  <hr class="end">
+  <div class="phase">
+    <h3>Phase 1: Engine, data and tests</h3>
+    <ul>
+      <li>Copy the engine into the new module; write the adapters; create the <code>video_</code> tables; seed the registry; copy fonts and music.</li>
+      <li>Port <code>tests/</code> and <code>tests/support/fake-provider.ts</code>, pointing them at the host test database or PGlite through the db adapter.</li>
+    </ul>
+    <div class="done"><b>Done when</b> the ported core and pipeline tests pass in the host, the host's own tests still pass, and typecheck is clean.</div>
+  </div>
+
+  <div class="phase">
+    <h3>Phase 2: Library</h3>
+    <ul><li>Tag eligible Library photos in the background (new uploads and a one-time backfill); make crops and thumbnails; add badges, rights and consent toggles, the checklist and the Ready for video filter.</li></ul>
+    <div class="done"><b>Done when</b> 6 rights-confirmed photos from 4 areas make the business eligible, a customer-face photo without consent is not usable, and Made by Rample AI images are never tagged or used.</div>
+  </div>
+
+  <div class="phase">
+    <h3>Phase 3: Make a video</h3>
+    <ul><li>The Videos section on Posts, Make a video, the video page (plan, making, ready), shot editing, captions, feedback, video settings, the tick on the host scheduler, the Library write-back. Replace any existing AI video generation in Marketing.</li></ul>
+    <div class="done"><b>Done when</b> one real video is made from real photos with live keys: plan approved, every scene rendered, voice and music present, technical check passed, cost recorded, the video in the Library, and no fact in it that is not in the business's data.</div>
+  </div>
+
+  <div class="phase">
+    <h3>Phase 4: Posting</h3>
+    <ul><li>Publish adapter on the host Instagram connection; final checks; publish queue; posting status with Reconnect and Retry; videos in Posted.</li></ul>
+    <div class="done"><b>Done when</b> a video posts as a Reel with the AI label to a test professional account, shows in Posted, and a failed post retries without re-rendering.</div>
+  </div>
+
+  <div class="phase">
+    <h3>Phase 5: Weekly posts</h3>
+    <ul><li>Video settings in Weekly posts; scheduling (B8); Coming up, This week, Needs you, How posts are chosen; steer; holidays and events; Pause.</li></ul>
+    <div class="done"><b>Done when</b> the ported automation tests pass, and with <code>PRE_PRODUCTION=false</code> a business on Review first gets a planned video at its slot in its time zone, Pause holds it, Off cancels it, and "add photos" shows in Needs you and clears after the fix.</div>
+  </div>
+
+  <div class="phase">
+    <h3>Phase 6: Editor, notifications, staff pages</h3>
+    <ul><li>Advanced editor and "Want to change something?"; notifications through the host service; staff Review, Models and Ops pages.</li></ul>
+    <div class="done"><b>Done when</b> a caption-style change re-assembles with no new render cost, redoing one scene re-renders only that scene, notifications appear in the bell, and staff pages 404 for a customer.</div>
+  </div>
 </section>
 
 <!-- ============================== B12 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B12</div>
-  <h1 class="title">Troubleshooting</h1>
-  <table>
-    <thead><tr><th style="width:26%">Symptom</th><th style="width:32%">Likely cause</th><th>What to do</th></tr></thead>
-    <tbody>
-      <tr><td>Video stuck on "Animating scene..."</td><td>Nothing is running the tick</td><td>Check the trigger for your environment (B4). Locally, confirm <code>RUN_WORKER_IN_PROCESS</code> is not <code>false</code>. Call <code>/api/cron/tick</code> with the cron secret to advance by hand.</td></tr>
-      <tr><td>Many scenes fail at once on Higgsfield</td><td>Account out of credits (jobs are accepted, then fail)</td><td>Top up. The engine skips that provider for 30 minutes and falls back to others; check the Ops page.</td></tr>
-      <tr><td>Scene goes to the Review queue</td><td>Failed on every allowed model (3 attempts)</td><td>Open the Review queue; check provider errors on Ops. Text photos only have two eligible models.</td></tr>
-      <tr><td>Video shows "basic voice" or "Retry voiceover"</td><td>ElevenLabs key missing, quota used, or error</td><td>Fix the key or quota, then Retry voiceover. Cached lines are not re-billed.</td></tr>
-      <tr><td>Storyboard keeps failing validation</td><td>A rule in A6.2 (hook, runtime, text photo length, invented fact)</td><td>The error names the rule. Usually: add the missing fact or deal to the business details.</td></tr>
-      <tr><td>Automatic run skipped</td><td>A skip code (<code>SKIP_CODES</code>)</td><td>The owner sees the message and a fix link. Owner-fixable codes retry at +1, +6 and +24 hours, or at once after the fix.</td></tr>
-      <tr><td>Instagram post fails</td><td>Not a professional account, token expired, or publishing limit reached</td><td>The final checks log (<code>check_results</code>) says which; Reconnect, then Retry. Retrying never re-renders.</td></tr>
-      <tr><td>Supabase scheduler not calling the site</td><td>Token mismatch or wrong URL in <code>scheduler.sql</code></td><td>Query <code>net._http_response</code>: 202 is working, 401 is a token mismatch. Re-run the SQL after a domain change.</td></tr>
-      <tr><td>High bandwidth bill</td><td>Media streamed through the app</td><td>Serve by redirect to signed storage URLs, keep stable expiries, use <code>size=small</code> previews in lists.</td></tr>
-      <tr><td>FFmpeg errors on uploads</td><td>Unsupported or disguised file type</td><td>Expected: only image and audio formats are accepted (<code>SAFE_INPUT</code> in <code>media/ffmpeg.ts</code>).</td></tr>
-    </tbody>
-  </table>
-  <hr class="end">
+  <h1 class="title">Final verification before you finish</h1>
+  <ol>
+    <li>Run the host's tests, typecheck, lint and build, and the ported engine tests. All pass.</li>
+    <li><strong>Scope check:</strong> <code>git diff --name-only &lt;start&gt;...HEAD</code>. Every changed file must be one of: the video module, Marketing routes and components, new <code>video_</code> migrations, video server routes, job registration, config and env example, dependency manifest and lockfile, the notes file. Revert anything else, or justify it in the notes.</li>
+    <li>Open every sidebar page and the Messages tab and confirm nothing changed.</li>
+    <li>Confirm <code>PRE_PRODUCTION=false</code> for production and the tick is scheduled in production.</li>
+    <li>Report to the owner in a short message: what was built and where (routes), the phase checks and their results, the real test video and post, any decisions you made beyond A8, and anything not done.</li>
+  </ol>
 </section>
 
 <!-- ============================== B13 ============================== -->
 <section class="chapter">
   <div class="eyebrow">Part B &middot; Section B13</div>
+  <h1 class="title">Troubleshooting</h1>
+  <table>
+    <thead><tr><th style="width:26%">Symptom</th><th style="width:30%">Likely cause</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>Video stuck on "Animating scene..."</td><td>The tick is not running</td><td>Check the host job registration; run <code>tick()</code> once by hand.</td></tr>
+      <tr><td>Many scenes fail at once</td><td>Higgsfield out of credits (jobs accepted, then failed)</td><td>Expected handling: that provider is skipped for 30 minutes. Tell the owner to top up.</td></tr>
+      <tr><td>Scene goes to staff Review</td><td>Failed on every allowed model (3 attempts)</td><td>Check provider errors on Ops. Text photos have only two eligible models.</td></tr>
+      <tr><td>"Retry voiceover" shown</td><td>ElevenLabs key, quota or error</td><td>Fix the key or quota, then retry. Cached lines are not re-billed.</td></tr>
+      <tr><td>Storyboard fails validation</td><td>A rule in A6.2, or a fact not in the business's data</td><td>The error names the rule; check the repo adapter returns all business facts and active deals.</td></tr>
+      <tr><td>Provider cannot fetch the start image</td><td>Public link not reachable from outside</td><td>The storage adapter's <code>createPublicLink</code> must return an internet-reachable URL.</td></tr>
+      <tr><td>Instagram post fails</td><td>Not a professional account, token expired, publishing limit, or missing permission</td><td><code>video_check_results</code> names the failing check; Reconnect, then Retry.</td></tr>
+      <tr><td>FFmpeg missing or killed</td><td>No binary, or job time limit too short</td><td>Bundle <code>@ffmpeg-installer/ffmpeg</code>; run assembly on the worker with the longest time limit.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ============================== B14 ============================== -->
+<section class="chapter">
+  <div class="eyebrow">Part B &middot; Section B14</div>
   <h1 class="title">Where to look in the source</h1>
   <table>
     <thead><tr><th style="width:34%">Question</th><th>File</th></tr></thead>
@@ -577,23 +401,21 @@ tests/, scripts/     <span class="c"># Vitest suite; worker, migrate and live te
       <tr><td>Render queue, polling, fallbacks</td><td><code>src/lib/server/pipeline/render.ts</code></td></tr>
       <tr><td>Visual check</td><td><code>src/lib/server/pipeline/qa.ts</code>, <code>src/lib/core/visual-qa.ts</code></td></tr>
       <tr><td>Assembly and captions</td><td><code>src/lib/server/pipeline/assemble.ts</code>, <code>src/lib/server/media/assembly.ts</code>, <code>src/lib/core/caption-style.ts</code></td></tr>
-      <tr><td>Voice</td><td><code>src/lib/server/voice/</code></td></tr>
-      <tr><td>Music</td><td><code>src/lib/server/music.ts</code>, <code>src/lib/core/music.ts</code></td></tr>
-      <tr><td>Ideas, Suggest ideas, steer</td><td><code>src/lib/server/pipeline/concepts.ts</code>, <code>src/lib/core/ideation.ts</code></td></tr>
+      <tr><td>Photos and tagging</td><td><code>src/lib/server/pipeline/assets.ts</code>, <code>src/lib/server/media/ffmpeg.ts</code>, <code>src/lib/core/automation-rules.ts</code></td></tr>
+      <tr><td>Voice and music</td><td><code>src/lib/server/voice/</code>, <code>src/lib/server/music.ts</code>, <code>src/lib/core/music.ts</code></td></tr>
+      <tr><td>Ideas, Suggest a topic, steer</td><td><code>src/lib/server/pipeline/concepts.ts</code>, <code>src/lib/core/ideation.ts</code></td></tr>
       <tr><td>Calendar</td><td><code>src/lib/core/calendar-builtin.ts</code>, <code>src/lib/core/calendar.ts</code>, <code>src/lib/server/pipeline/calendar.ts</code></td></tr>
-      <tr><td>Automatic mode</td><td><code>src/lib/server/pipeline/automation.ts</code>, <code>src/lib/core/automation-rules.ts</code>, <code>src/lib/core/schedule.ts</code></td></tr>
-      <tr><td>"This week" status</td><td><code>src/lib/server/pipeline/status.ts</code></td></tr>
+      <tr><td>Automatic mode and "This week"</td><td><code>src/lib/server/pipeline/automation.ts</code>, <code>src/lib/core/schedule.ts</code>, <code>src/lib/server/pipeline/status.ts</code></td></tr>
       <tr><td>Posting and final checks</td><td><code>src/lib/server/pipeline/publish.ts</code>, <code>src/lib/server/social/instagram.ts</code></td></tr>
-      <tr><td>Editor and Ask Rample</td><td><code>src/lib/server/pipeline/editor.ts</code>, <code>src/components/AskRample.tsx</code></td></tr>
-      <tr><td>Notifications and email</td><td><code>src/lib/server/pipeline/notify.ts</code>, <code>src/lib/server/email/</code></td></tr>
+      <tr><td>Editor and "Want to change something?"</td><td><code>src/lib/server/pipeline/editor.ts</code>, <code>src/components/AskRample.tsx</code></td></tr>
+      <tr><td>Notifications</td><td><code>src/lib/server/pipeline/notify.ts</code></td></tr>
       <tr><td>Costs</td><td><code>src/lib/server/usage.ts</code></td></tr>
-      <tr><td>Background jobs</td><td><code>src/lib/server/jobs.ts</code>, <code>src/lib/server/drive.ts</code>, <code>src/app/api/cron/</code>, <code>db/supabase/scheduler.sql</code></td></tr>
-      <tr><td>Security headers and limits</td><td><code>next.config.ts</code>, <code>src/lib/server/rate-limit.ts</code>, <code>src/lib/server/crypto.ts</code></td></tr>
-      <tr><td>Schema</td><td><code>db/migrations/</code></td></tr>
-      <tr><td>Tests and harnesses</td><td><code>tests/</code>, <code>scripts/</code></td></tr>
+      <tr><td>Background jobs</td><td><code>src/lib/server/jobs.ts</code></td></tr>
+      <tr><td>Every user action</td><td><code>src/app/actions.ts</code></td></tr>
+      <tr><td>Schema and registry seed</td><td><code>db/migrations/</code></td></tr>
+      <tr><td>Tests</td><td><code>tests/</code>, <code>tests/support/fake-provider.ts</code></td></tr>
     </tbody>
   </table>
-  <hr class="end">
 </section>
 
 </body>
