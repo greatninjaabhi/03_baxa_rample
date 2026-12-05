@@ -1,7 +1,8 @@
-// Single-account mode: this version has exactly one login (test@rample.ai), which can
-// use every part of the app (business pages and the review/ops/registry tools). There
-// is no sign-up and there are no account types. ACCOUNT_EMAIL and ACCOUNT_PASSWORD can
-// override the built-in sign-in; the account row is created on first login.
+// Single-account mode: this version has exactly one login, which can use every part of
+// the app (business pages and the review/ops/registry tools). There is no sign-up and
+// there are no account types. The sign-in comes only from the ACCOUNT_EMAIL and
+// ACCOUNT_PASSWORD environment variables (never from the code); without both, nobody can
+// sign in. The account row is created on first login.
 import { hashPassword, randomToken, sha256, safeEqual, verifyPassword } from "./crypto";
 import { maybe, newId, q, UserError } from "./db";
 import { audit } from "./audit";
@@ -11,9 +12,8 @@ export interface User {
   email: string;
 }
 
-/** The built-in sign-in, used unless ACCOUNT_EMAIL / ACCOUNT_PASSWORD are set. */
-const BUILTIN_EMAIL = "test@rample.ai";
-const BUILTIN_PASSWORD = "baxatest";
+/** Shortest ACCOUNT_PASSWORD accepted. A shorter one disables sign-in rather than allowing a weak login. */
+export const MIN_PASSWORD_LENGTH = 12;
 
 const SESSION_DAYS = 14;
 
@@ -21,9 +21,15 @@ export function normalizeEmail(e: string): string {
   return e.trim().toLowerCase();
 }
 
-/** The one account's sign-in: the built-in one, or ACCOUNT_EMAIL / ACCOUNT_PASSWORD when set. */
-export function accountCredentials(env: NodeJS.ProcessEnv = process.env): { email: string; password: string } {
-  return { email: normalizeEmail(env.ACCOUNT_EMAIL || BUILTIN_EMAIL), password: env.ACCOUNT_PASSWORD || BUILTIN_PASSWORD };
+/**
+ * The one account's sign-in, from ACCOUNT_EMAIL and ACCOUNT_PASSWORD. Null (sign-in
+ * disabled) when either is missing or the password is shorter than MIN_PASSWORD_LENGTH.
+ */
+export function accountCredentials(env: NodeJS.ProcessEnv = process.env): { email: string; password: string } | null {
+  const email = normalizeEmail(env.ACCOUNT_EMAIL ?? "");
+  const password = env.ACCOUNT_PASSWORD ?? "";
+  if (!email || password.length < MIN_PASSWORD_LENGTH) return null;
+  return { email, password };
 }
 
 /** Creates an account with its business profile. Used for the fixed account and by tests and harnesses. */
@@ -70,6 +76,10 @@ async function ensureAccount(email: string, password: string): Promise<string> {
 /** Only the configured account can sign in. Compared in constant time. */
 export async function login(emailRaw: string, password: string): Promise<string> {
   const creds = accountCredentials();
+  if (!creds) {
+    console.error(`[accounts] Sign-in is disabled: set ACCOUNT_EMAIL and ACCOUNT_PASSWORD (${MIN_PASSWORD_LENGTH}+ characters).`);
+    throw new UserError("Sign-in is not set up on this server yet.");
+  }
   const emailOk = safeEqual(sha256(normalizeEmail(emailRaw)), sha256(creds.email));
   const passwordOk = safeEqual(sha256(password), sha256(creds.password));
   if (!emailOk || !passwordOk) throw new UserError("Email or password is incorrect.");

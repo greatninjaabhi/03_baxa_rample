@@ -23,7 +23,7 @@ ALTER TABLE business_profiles ADD COLUMN timezone TEXT NOT NULL DEFAULT 'America
 ALTER TABLE business_profiles ADD COLUMN post_slots JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE business_profiles ADD COLUMN plan_approval_required BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE business_profiles ADD COLUMN notify_prefs JSONB NOT NULL DEFAULT '{"approvals": true, "problems": true, "posted": true}';
--- Required for email; the account email (test@rample.ai) is never used as a default (AM4-10).
+-- Required for email; the account's sign-in email is never used as a default (AM4-10).
 ALTER TABLE business_profiles ADD COLUMN notify_email TEXT NOT NULL DEFAULT '';
 ALTER TABLE business_profiles ADD COLUMN hours TEXT NOT NULL DEFAULT '';
 -- text_mode defaults to details_only for every business, new and existing (AM4-11).

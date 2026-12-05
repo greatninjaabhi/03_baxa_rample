@@ -3,8 +3,9 @@
 -- Actions (whose 5-minute schedule often runs hours apart, or not at all).
 --
 -- Run this once in the Supabase SQL editor AFTER the app has deployed and
--- connected at least once (that creates the scheduler_token table). Replace
--- the URL if the production domain changes, then run it again.
+-- connected at least once (that creates the scheduler_token table). First
+-- replace YOUR-APP-DOMAIN below with the production domain (for example
+-- my-app.vercel.app); if the domain changes later, edit it and run this again.
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net;
@@ -16,7 +17,7 @@ SELECT cron.schedule(
   '* * * * *',
   $$
   SELECT net.http_get(
-    url := 'https://03-baxa-rample.vercel.app/api/cron/kick',
+    url := 'https://YOUR-APP-DOMAIN/api/cron/kick',
     headers := jsonb_build_object('Authorization', 'Bearer ' || (SELECT token FROM public.scheduler_token WHERE id = 1)),
     timeout_milliseconds := 15000
   );

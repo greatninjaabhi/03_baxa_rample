@@ -381,10 +381,10 @@ describe("Vercel defaults", () => {
     const saved = { ...process.env };
     try {
       delete process.env.APP_URL;
-      process.env.VERCEL_PROJECT_PRODUCTION_URL = "03-baxa-rample.vercel.app";
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = "your-app.vercel.app";
       process.env.VERCEL = "1";
       delete process.env.RUN_WORKER_IN_PROCESS;
-      expect(config.appUrl).toBe("https://03-baxa-rample.vercel.app");
+      expect(config.appUrl).toBe("https://your-app.vercel.app");
       expect(config.workerInProcess).toBe(false);
     } finally {
       process.env = saved;

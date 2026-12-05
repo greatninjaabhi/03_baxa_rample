@@ -14,8 +14,16 @@ const { safeLocalPath } = await import("@/lib/core/safe-path");
 const { ffmpeg, SAFE_INPUT } = await import("@/lib/server/media/ffmpeg");
 
 describe("sign-in credentials", () => {
-  it("uses the built-in account unless ACCOUNT_EMAIL / ACCOUNT_PASSWORD are set", () => {
-    expect(accountCredentials({ NODE_ENV: "production" } as NodeJS.ProcessEnv)).toEqual({ email: "test@rample.ai", password: "baxatest" });
+  it("takes the sign-in only from ACCOUNT_EMAIL / ACCOUNT_PASSWORD, with no built-in fallback", async () => {
+    expect(accountCredentials({ NODE_ENV: "production" } as NodeJS.ProcessEnv)).toBeNull();
+    expect(accountCredentials({ NODE_ENV: "production", ACCOUNT_EMAIL: "owner@shop.com" } as NodeJS.ProcessEnv)).toBeNull();
+    expect(accountCredentials({ NODE_ENV: "production", ACCOUNT_EMAIL: "owner@shop.com", ACCOUNT_PASSWORD: "too-short" } as NodeJS.ProcessEnv)).toBeNull();
+    const saved = { e: process.env.ACCOUNT_EMAIL, p: process.env.ACCOUNT_PASSWORD };
+    delete process.env.ACCOUNT_EMAIL;
+    delete process.env.ACCOUNT_PASSWORD;
+    await expect(login("anyone@example.com", "any-password-at-all")).rejects.toThrow("not set up");
+    if (saved.e !== undefined) process.env.ACCOUNT_EMAIL = saved.e;
+    if (saved.p !== undefined) process.env.ACCOUNT_PASSWORD = saved.p;
     expect(accountCredentials({ NODE_ENV: "production", ACCOUNT_EMAIL: "Owner@Shop.com", ACCOUNT_PASSWORD: "a-long-secret-pass" } as NodeJS.ProcessEnv)).toEqual({ email: "owner@shop.com", password: "a-long-secret-pass" });
   });
 

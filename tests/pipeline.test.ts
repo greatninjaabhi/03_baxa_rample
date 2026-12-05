@@ -87,11 +87,13 @@ afterAll(async () => {
 
 describe("single account", () => {
   it("only accepts the fixed login and creates the account with a business on first use", async () => {
-    await expect(login("test@rample.ai", "wrong-password")).rejects.toThrow("incorrect");
-    await expect(login("owner@example.com", "correct horse battery")).rejects.toThrow("incorrect");
-    const first = await userForSession(await login(" Test@Rample.ai ", "baxatest"));
-    const second = await userForSession(await login("test@rample.ai", "baxatest"));
-    expect(first?.email).toBe("test@rample.ai");
+    process.env.ACCOUNT_EMAIL = "owner@shop.example";
+    process.env.ACCOUNT_PASSWORD = "pipeline-test-password";
+    await expect(login("owner@shop.example", "wrong-password")).rejects.toThrow("incorrect");
+    await expect(login("someone@example.com", "pipeline-test-password")).rejects.toThrow("incorrect");
+    const first = await userForSession(await login(" Owner@Shop.example ", "pipeline-test-password"));
+    const second = await userForSession(await login("owner@shop.example", "pipeline-test-password"));
+    expect(first?.email).toBe("owner@shop.example");
     expect(second?.id).toBe(first?.id);
     const profiles = await db.q("SELECT id FROM business_profiles WHERE owner_user_id = $1", [first!.id]);
     expect(profiles).toHaveLength(1);
